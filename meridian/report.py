@@ -105,6 +105,19 @@ def build_payload(cfg, *, specs: list[dict[str, Any]] | None = None) -> dict[str
                 "depends_on": s.get("depends_on") or [],
                 "enables": s.get("enables") or [],
                 "blocked_by": s.get("blocked_by"),
+                # FEAT-029: typed external origins (Jira/Confluence/Slack/Sheets).
+                # `or []` is what lets a spec written before the field exists
+                # flow through both the CLI and the report unchanged.
+                "links": [
+                    {
+                        "kind": str(link.get("kind") or "web"),
+                        "url": str(link.get("url") or ""),
+                        "external_id": link.get("external_id"),
+                        "fetched_at": link.get("fetched_at"),
+                    }
+                    for link in (s.get("links") or [])
+                    if isinstance(link, dict)
+                ],
                 "tasks": (
                     {"checked": tp[0], "total": tp[1]}
                     if (tp := task_progress(Path(str(s["_path"])).parent)) else None

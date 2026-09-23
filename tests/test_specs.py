@@ -128,6 +128,49 @@ class TestCreateSpec:
         path = create_spec(specs_dir, "semantic search feature")
         assert "semantic_search_feature" in path.parent.name
 
+    # ── FEAT-029: typed external links ──────────────────────────────────── #
+
+    def test_links_defaults_to_empty_list(self, specs_dir: Path):
+        data = load_spec(create_spec(specs_dir, "test"))
+        assert data["links"] == []
+
+    def test_spec_without_links_key_still_loads(self, specs_dir: Path):
+        """A spec written before FEAT-029 must load with no migration (AC8)."""
+        path = create_spec(specs_dir, "legacy feature")
+        raw = path.read_text().replace("links: []\n", "")
+        path.write_text(raw)
+
+        data = load_spec(path)
+        assert "links" not in data
+        assert (data.get("links") or []) == []
+        assert data["sources"] == []
+
+    def test_links_round_trip_without_type_drift(self, specs_dir: Path):
+        """Scalars only — a date object would reload as a different type and
+        make save_spec's no-op comparison see a diff on every write."""
+        from meridian.links import LinkEntry
+
+        path = create_spec(specs_dir, "test")
+        entry = LinkEntry(
+            kind="jira",
+            url="https://gooddata.atlassian.net/browse/AIS-55",
+            external_id="AIS-55",
+            fetched_at="2026-09-23",
+            source_file="sources/jira-ais-55.link.md",
+        ).to_frontmatter()
+
+        data = load_spec(path)
+        data["links"] = [entry]
+        save_spec(path, data)
+
+        reloaded = load_spec(path)
+        assert reloaded["links"] == [entry]
+
+        # Second save with identical content must be a no-op (no `updated` bump).
+        before = path.read_text()
+        save_spec(path, reloaded)
+        assert path.read_text() == before
+
 
 # ── transition_spec ──────────────────────────────────────────────────────── #
 

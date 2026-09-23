@@ -968,3 +968,155 @@ class TestReportCommand:
     def test_report_is_listed_in_help(self, proj: Path):
         r = run(["--help"], proj)
         assert "report" in r.stdout
+
+
+# ── FEAT-029: typed external links ───────────────────────────────────────── #
+
+JIRA_URL = "https://gooddata.atlassian.net/browse/AIS-55"
+CONFLUENCE_URL = "https://gooddata.atlassian.net/wiki/spaces/ENG/pages/123456/Design"
+SLACK_URL = "https://gooddata.slack.com/archives/C05ABCD/p1727100000123456"
+SHEET_URL = "https://docs.google.com/spreadsheets/d/1AbC_dEf/edit#gid=42"
+
+
+def _fetched(tmp_path: Path, body: str = "ticket detail ") -> Path:
+    """A scratch file standing in for what an agent fetched via MCP."""
+    path = tmp_path / "fetched.md"
+    path.write_text(body * 60)
+    return path
+
+
+class TestTypedLinkIngest:
+    """`--source` records a typed link; the agent supplies the content."""
+
+    def _runner(self):
+        from typer.testing import CliRunner
+
+        return CliRunner()
+
+    def _invoke(self, monkeypatch, proj: Path, args: list[str]):
+        from meridian.cli import app
+
+        monkeypatch.chdir(proj)
+        monkeypatch.setattr("meridian.enrich.embed", lambda *a, **k: [0.1, 0.2, 0.3, 0.4])
+        return self._runner().invoke(app, args)
+
+    def _links(self, project: Path) -> list[dict]:
+        import frontmatter
+
+        return list(frontmatter.load(str(_first_spec(project))).metadata.get("links") or [])
+
+    def test_enrich_records_jira_link(self, monkeypatch, proj_with_idea, tmp_path):
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["enrich", "feat-001", "--source", JIRA_URL,
+             "--source-file", str(_fetched(tmp_path))],
+        )
+        assert result.exit_code == 0, result.output
+
+        row = self._links(proj_with_idea)[0]
+        assert row["kind"] == "jira"
+        assert row["url"] == JIRA_URL
+        assert row["external_id"] == "AIS-55"
+        assert row["fetched_at"]
+        assert row["source_file"] == "sources/jira-ais-55.link.md"
+        assert (_sources_dir(proj_with_idea) / "jira-ais-55.link.md").exists()
+
+    def test_jira_shorthand_works(self, monkeypatch, proj_with_idea, tmp_path):
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["enrich", "feat-001", "--source", "jira:AIS-55",
+             "--source-file", str(_fetched(tmp_path))],
+        )
+        assert result.exit_code == 0, result.output
+        assert self._links(proj_with_idea)[0]["external_id"] == "AIS-55"
+
+    @pytest.mark.parametrize(
+        ("url", "kind"),
+        [(CONFLUENCE_URL, "confluence"), (SLACK_URL, "slack"), (SHEET_URL, "sheet")],
+    )
+    def test_each_connector_kind(self, monkeypatch, proj_with_idea, tmp_path, url, kind):
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["enrich", "feat-001", "--source", url,
+             "--source-file", str(_fetched(tmp_path))],
+        )
+        assert result.exit_code == 0, result.output
+
+        row = self._links(proj_with_idea)[0]
+        assert row["kind"] == kind
+        assert row["source_file"].startswith(f"sources/{kind}-")
+
+    def test_missing_source_file_refuses_and_writes_nothing(
+        self, monkeypatch, proj_with_idea
+    ):
+        """AC6: no agent content → exit 1, naming the connector, spec untouched."""
+        result = self._invoke(
+            monkeypatch, proj_with_idea, ["enrich", "feat-001", "--source", JIRA_URL]
+        )
+        assert result.exit_code == 1
+        assert "getJiraIssue" in result.output
+        assert self._links(proj_with_idea) == []
+        assert _sources_files(proj_with_idea) == []
+
+    def test_unknown_kind_names_supported_ones(self, monkeypatch, proj_with_idea, tmp_path):
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["enrich", "feat-001", "--source", "notion:abc",
+             "--source-file", str(_fetched(tmp_path))],
+        )
+        assert result.exit_code == 1
+        assert "jira" in result.output
+
+    def test_source_file_without_source_is_rejected(
+        self, monkeypatch, proj_with_idea, tmp_path
+    ):
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["enrich", "feat-001", "--source-file", str(_fetched(tmp_path))],
+        )
+        assert result.exit_code == 1
+        assert "--source-file needs --source" in result.output
+
+    def test_source_with_a_path_argument_is_rejected(
+        self, monkeypatch, proj_with_idea, tmp_path
+    ):
+        paper = tmp_path / "paper.txt"
+        paper.write_text("some text " * 40)
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["enrich", "feat-001", str(paper), "--source", JIRA_URL],
+        )
+        assert result.exit_code == 1
+        assert "pass it alone" in result.output
+
+    def test_re_ingest_reports_unchanged(self, monkeypatch, proj_with_idea, tmp_path):
+        args = ["enrich", "feat-001", "--source", JIRA_URL,
+                "--source-file", str(_fetched(tmp_path))]
+        assert self._invoke(monkeypatch, proj_with_idea, args).exit_code == 0
+        second = self._invoke(monkeypatch, proj_with_idea, args)
+
+        assert second.exit_code == 0, second.output
+        assert "unchanged" in second.output
+        assert len(self._links(proj_with_idea)) == 1
+
+    def test_new_captures_idea_and_link_together(self, monkeypatch, proj, tmp_path):
+        result = self._invoke(
+            monkeypatch, proj,
+            ["new", "orchestrate multi-workspace queries", "--source", JIRA_URL,
+             "--source-file", str(_fetched(tmp_path))],
+        )
+        assert result.exit_code == 0, result.output
+
+        row = self._links(proj)[0]
+        assert row["kind"] == "jira"
+        assert row["external_id"] == "AIS-55"
+        assert (_sources_dir(proj) / "jira-ais-55.link.md").exists()
+
+    def test_new_keeps_the_spec_when_the_link_fails(self, monkeypatch, proj):
+        """A connector problem costs the link, never the capture."""
+        result = self._invoke(
+            monkeypatch, proj, ["new", "some idea", "--source", JIRA_URL]
+        )
+        assert result.exit_code == 1
+        assert _first_spec(proj).exists()          # the idea survived
+        assert self._links(proj) == []

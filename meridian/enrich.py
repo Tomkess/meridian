@@ -12,11 +12,15 @@ from collections import defaultdict
 from collections.abc import Iterator
 from enum import StrEnum
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 import httpx
 
 from meridian.config import MeridianConfig
+
+if TYPE_CHECKING:
+    from meridian.links import LinkEntry, SourceRef
 
 logger = logging.getLogger(__name__)
 
@@ -162,10 +166,16 @@ def indexable_sources(sources_dir: Path) -> list[Path]:
     later.
 
     ``*.txt`` is extracted source text; ``*.notes.md`` is screenshot prose
-    (FEAT-006) and must be rebuilt too. A stray README.md — or a brief someone
-    copied or symlinked in — is not research and is left out.
+    (FEAT-006) and must be rebuilt too; ``*.link.md`` is the markdown an agent
+    fetched from Jira/Confluence/Slack/Sheets (FEAT-029). A stray README.md — or
+    a brief someone copied or symlinked in — is not research and is left out,
+    which is why these globs stay narrow instead of widening to ``*.md``.
     """
-    files = sorted(sources_dir.glob("*.txt")) + sorted(sources_dir.glob("*.notes.md"))
+    files = (
+        sorted(sources_dir.glob("*.txt"))
+        + sorted(sources_dir.glob("*.notes.md"))
+        + sorted(sources_dir.glob("*.link.md"))
+    )
     return [f for f in files if not is_synthesis_path(f)]
 
 
@@ -928,6 +938,62 @@ def save_screenshot(
     return slug, sidecar_name
 
 
+# ─── Typed external links (FEAT-029) ──────────────────────────────────────── #
+
+def render_link_source(
+    ref: "SourceRef",
+    feat_id: str,
+    content: str,
+    fetched_at: str,
+    fetched_by: str | None = None,
+) -> str:
+    """Render the ``<slug>.link.md`` file for an agent-fetched external source.
+
+    The header lines are part of the embedded text, exactly as in
+    :func:`render_sidecar`: a chunk retrieved by ``/ask`` in isolation still
+    carries the ticket it came from, which is the whole point of recording the
+    link rather than pasting the prose.
+    """
+    title = ref.external_id or ref.url
+    lines = [
+        f"# {ref.kind.value.capitalize()} {title}",
+        "",
+        f"- Source: {ref.url}",
+        f"- Kind: {ref.kind.value}",
+        f"- External ID: {ref.external_id or '—'}",
+        f"- Feature: {feat_id.upper()}",
+        f"- Fetched: {fetched_at}",
+    ]
+    if fetched_by:
+        lines.append(f"- Fetched by: {fetched_by}")
+    lines += ["", "## Content", "", content.strip()]
+    return "\n".join(lines) + "\n"
+
+
+def save_link_source(
+    feat_dir: Path,
+    ref: "SourceRef",
+    feat_id: str,
+    content: str,
+    fetched_at: str,
+    fetched_by: str | None = None,
+) -> str:
+    """Write agent-fetched markdown into ``sources/`` → the filename stored.
+
+    Does *not* reuse :func:`save_source`, which assumes either a file on disk to
+    copy or a URL it may fetch itself. Here the content arrives already fetched,
+    by an agent holding credentials this process does not have.
+    """
+    from meridian.links import link_filename
+
+    sources_dir = feat_dir / "sources"
+    sources_dir.mkdir(exist_ok=True)
+    filename = link_filename(ref)
+    text = render_link_source(ref, feat_id, content, fetched_at, fetched_by)
+    (sources_dir / filename).write_text(text)
+    return filename
+
+
 # ─── Main pipeline ────────────────────────────────────────────────────────── #
 
 def _find_spec_path(cfg: MeridianConfig, feat_id_norm: str) -> Path:
@@ -940,10 +1006,20 @@ def _find_spec_path(cfg: MeridianConfig, feat_id_norm: str) -> Path:
     return found
 
 
-def _append_sources(spec_path: Path, refs: list[str]) -> None:
-    """Add ``sources/...`` refs to spec frontmatter, skipping ones already there."""
-    # FEAT-013: locked read-modify-write. Appending is especially race-prone —
-    # two concurrent enrichments each read the old list and one loses its entry.
+def _append_provenance(
+    spec_path: Path, refs: list[str], link: "LinkEntry | None" = None
+) -> None:
+    """Record where a source came from: ``sources`` refs and, optionally, ``links``.
+
+    Both fields are written inside **one** ``edit_spec`` block. FEAT-029 needs
+    that: two separate locked writes could interleave, or the second could fail
+    after the first succeeded, and the spec would then claim a file with no link
+    or a link with no file. One write means they cannot disagree.
+
+    FEAT-013: locked read-modify-write. Appending is especially race-prone —
+    two concurrent enrichments each read the old list and one loses its entry.
+    """
+    from meridian.links import merge_links
     from meridian.specs import edit_spec
 
     with edit_spec(spec_path) as data:
@@ -951,6 +1027,13 @@ def _append_sources(spec_path: Path, refs: list[str]) -> None:
         added = [r for r in refs if r not in sources_list]
         if added:
             data["sources"] = sources_list + added
+        if link is not None:
+            data["links"] = merge_links(data.get("links"), link)
+
+
+#: FEAT-029 renamed this to ``_append_provenance``. The old name stays as an
+#: alias so any caller still reaching for it keeps working.
+_append_sources = _append_provenance
 
 
 def _refuse_synthesis(source: str) -> None:
@@ -975,7 +1058,11 @@ def _refuse_synthesis(source: str) -> None:
 
 
 def enrich_feature(
-    cfg: MeridianConfig, feat_id: str, source: str, refresh: bool = False
+    cfg: MeridianConfig,
+    feat_id: str,
+    source: str,
+    refresh: bool = False,
+    link_ref: "SourceRef | None" = None,
 ) -> dict:
     """Ingest one source into a feature's corpus.
 
@@ -987,17 +1074,32 @@ def enrich_feature(
     ``sources/`` is *not* re-fetched without it. The fetch is the one part of
     ingestion that leaves the machine, and re-running a batch to pick up one new
     paper should not re-crawl twenty sites (AC15).
+
+    ``link_ref`` (FEAT-029) records a typed ``links`` entry alongside the
+    ``sources`` entry — the ``kind: web`` path, where the CLI may fetch the URL
+    itself and no agent hop is needed.
     """
     feat_id_norm = feat_id.upper()
     _refuse_synthesis(source)
     spec_path = _find_spec_path(cfg, feat_id_norm)
     feat_dir = spec_path.parent
 
+    def _link_for(filename: str) -> "LinkEntry | None":
+        if link_ref is None:
+            return None
+        from meridian.links import with_source_file
+
+        return with_source_file(
+            link_ref, datetime.date.today().isoformat(), f"sources/{filename}"
+        )
+
     # 1. Extract — unless this URL is already on disk and no refresh was asked for.
     if _is_url(source):
         cached = feat_dir / "sources" / _source_filename(source)
         if cached.exists() and not refresh:
-            _append_sources(spec_path, [f"sources/{cached.name}"])
+            _append_provenance(
+                spec_path, [f"sources/{cached.name}"], _link_for(cached.name)
+            )
             return {
                 "feat_id": feat_id_norm,
                 "source": cached.name,
@@ -1020,7 +1122,7 @@ def enrich_feature(
     table, generation = _open_existing_table(cfg.lancedb_path)
     stored = _stored_source_chunks(table, cfg.project, feat_id_norm, filename)
     if _source_is_unchanged(stored, hashes, cfg.ollama_model):
-        _append_sources(spec_path, [f"sources/{filename}"])
+        _append_provenance(spec_path, [f"sources/{filename}"], _link_for(filename))
         return {
             "feat_id": feat_id_norm,
             "source": filename,
@@ -1044,12 +1146,116 @@ def enrich_feature(
         embedding_model=cfg.ollama_model, hashes=hashes,
     )
 
-    # 7. Update spec frontmatter sources list
-    _append_sources(spec_path, [f"sources/{filename}"])
+    # 7. Update spec frontmatter sources (and links) list
+    _append_provenance(spec_path, [f"sources/{filename}"], _link_for(filename))
 
     return {
         "feat_id": feat_id_norm,
         "source": filename,
+        "chunks": len(chunks),
+        "embedded": reuse.embedded,
+        "reused": reuse.reused,
+        "skipped": False,
+        "reason": None,
+    }
+
+
+def ingest_link(
+    cfg: MeridianConfig,
+    feat_id: str,
+    ref: "SourceRef",
+    content: str | None = None,
+    refresh: bool = False,
+    fetched_by: str | None = None,
+) -> dict:
+    """Ingest a typed external source (Jira/Confluence/Slack/Sheets) — FEAT-029.
+
+    ``content`` is markdown an **agent** fetched through an authorized MCP
+    connector. Meridian holds no credentials and makes no authenticated request:
+    a connector kind with no content raises rather than half-writing a link, so
+    a spec never claims a ticket whose text is not actually in the corpus.
+
+    ``kind: web`` needs no agent — it falls through to :func:`enrich_feature`,
+    which fetches anonymously and records the same typed ``links`` entry (AC5).
+
+    Returns the same dict shape as :func:`enrich_feature`, plus ``link`` (the
+    entry written) and ``kind``.
+    """
+    from meridian.links import SourceKind, missing_connector_error, with_source_file
+
+    feat_id_norm = feat_id.upper()
+
+    # `web` is not a connector kind: the CLI can fetch it itself.
+    if ref.kind is SourceKind.WEB and content is None:
+        result = enrich_feature(cfg, feat_id_norm, ref.url, refresh=refresh, link_ref=ref)
+        result["kind"] = ref.kind.value
+        return result
+
+    if content is None or not content.strip():
+        raise RuntimeError(missing_connector_error(ref))
+
+    spec_path = _find_spec_path(cfg, feat_id_norm)
+    feat_dir = spec_path.parent
+    today = datetime.date.today().isoformat()
+
+    from meridian.links import link_filename
+
+    filename = link_filename(ref)
+    cached = feat_dir / "sources" / filename
+
+    # 1. Save — the fetched markdown replaces what is on disk only when asked,
+    #    mirroring the URL cache gate (AC3): re-running /spec must not re-fetch.
+    if cached.exists() and not refresh:
+        text = cached.read_text(errors="replace")
+    else:
+        filename = save_link_source(
+            feat_dir, ref, feat_id_norm, content, today, fetched_by
+        )
+        text = (feat_dir / "sources" / filename).read_text(errors="replace")
+
+    link = with_source_file(ref, today, f"sources/{filename}")
+
+    # 2. Chunk + hash
+    chunks = chunk_text(text)
+    hashes = [hash_chunk(c) for c in chunks]
+
+    # 3. Nothing to embed when the store already holds exactly these chunks.
+    table, generation = _open_existing_table(cfg.lancedb_path)
+    stored = _stored_source_chunks(table, cfg.project, feat_id_norm, filename)
+    if _source_is_unchanged(stored, hashes, cfg.ollama_model):
+        _append_provenance(spec_path, [f"sources/{filename}"], link)
+        return {
+            "feat_id": feat_id_norm,
+            "source": filename,
+            "kind": ref.kind.value,
+            "link": link,
+            "chunks": len(chunks),
+            "embedded": 0,
+            "reused": len(chunks),
+            "skipped": True,
+            "reason": "unchanged since the last ingest",
+        }
+
+    # 4. Embed, reusing any vector the store already holds for these hashes.
+    reuse = _VectorReuse(cfg.ollama_model)
+    if generation is SchemaGeneration.CURRENT:
+        reuse.prime(table, hashes)
+    vectors = reuse.vectors_for(chunks, hashes)
+
+    # 5. Store — always scoped to this project (STEERING: the store is shared).
+    upsert_chunks(
+        cfg.lancedb_path, cfg.project, feat_id_norm, filename, chunks, vectors,
+        embedding_model=cfg.ollama_model, hashes=hashes,
+    )
+
+    # 6. One locked write for both frontmatter fields.
+    _append_provenance(spec_path, [f"sources/{filename}"], link)
+
+    return {
+        "feat_id": feat_id_norm,
+        "source": filename,
+        "kind": ref.kind.value,
+        "link": link,
         "chunks": len(chunks),
         "embedded": reuse.embedded,
         "reused": reuse.reused,

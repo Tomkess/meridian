@@ -22,12 +22,12 @@ from meridian.cli import app
 
 # ── fixtures ──────────────────────────────────────────────────────────────── #
 
-#: The twelve keys `status --json` has always emitted. Asserted as an exact set,
-#: not a subset: an *extra* key is drift too, and the whole point of AC2 is that
-#: no one can add one to the report without the CLI seeing it.
+#: The keys `status --json` emits. Asserted as an exact set, not a subset: an
+#: *extra* key is drift too, and the whole point of AC2 is that no one can add
+#: one to the report without the CLI seeing it. `links` joined in FEAT-029.
 PAYLOAD_KEYS = {
     "id", "name", "status", "appetite", "confidence", "cycle", "goal",
-    "updated", "depends_on", "enables", "blocked_by", "tasks",
+    "updated", "depends_on", "enables", "blocked_by", "tasks", "links",
 }
 
 
@@ -43,6 +43,7 @@ def write_spec(
     goal: str | None = None,
     blocked_by: str | None = None,
     tasks: str | None = None,
+    links: str | None = None,
 ) -> Path:
     """Write a spec with real frontmatter into its own FEAT-NNN_slug directory."""
     feat_dir = specs_dir / f"{feat_id.upper()}_{slug}"
@@ -60,6 +61,7 @@ def write_spec(
         f"depends_on: {depends_on or []}",
         f"enables: {enables or []}",
         f"blocked_by: {blocked_by if blocked_by is not None else 'null'}",
+        *([f"links: {links}"] if links is not None else []),
         "---",
         "",
         "Body.",
@@ -701,3 +703,51 @@ class TestPageExecutes:
         )
         assert proc.returncode == 0, proc.stderr
         assert "No payload embedded" in proc.stdout
+
+
+# ── FEAT-029: typed external links in the payload and on the board ────────── #
+
+JIRA_LINK = (
+    "[{kind: jira, url: 'https://gooddata.atlassian.net/browse/AIS-55', "
+    "external_id: AIS-55, fetched_at: '2026-09-23', "
+    "source_file: 'sources/jira-ais-55.link.md'}]"
+)
+
+
+class TestLinksInPayload:
+    def test_links_are_emitted_with_their_display_fields(self, mock_cfg, specs_dir):
+        write_spec(specs_dir, "FEAT-001", links=JIRA_LINK)
+        row = report.build_payload(mock_cfg)["features"][0]["links"][0]
+
+        assert row["kind"] == "jira"
+        assert row["url"] == "https://gooddata.atlassian.net/browse/AIS-55"
+        assert row["external_id"] == "AIS-55"
+        assert row["fetched_at"] == "2026-09-23"
+        # source_file is a disk detail the board has no use for.
+        assert "source_file" not in row
+
+    def test_spec_without_links_key_yields_empty_list(self, mock_cfg, specs_dir):
+        """AC8: specs written before FEAT-029 flow through unchanged."""
+        write_spec(specs_dir, "FEAT-001")
+        assert report.build_payload(mock_cfg)["features"][0]["links"] == []
+
+    def test_non_dict_rows_are_dropped(self, mock_cfg, specs_dir):
+        write_spec(specs_dir, "FEAT-001", links="['just a string']")
+        assert report.build_payload(mock_cfg)["features"][0]["links"] == []
+
+
+class TestLinksInHtml:
+    def test_url_reaches_the_rendered_page(self, mock_cfg, specs_dir, tmp_path):
+        write_spec(specs_dir, "FEAT-001", links=JIRA_LINK)
+        out = tmp_path / "r.html"
+        report.write_report(mock_cfg, out)
+        assert "https://gooddata.atlassian.net/browse/AIS-55" in out.read_text()
+
+    def test_page_allowlists_link_schemes(self, mock_cfg, specs_dir, tmp_path):
+        """A frontmatter URL is typed text — `javascript:` must not become an href."""
+        write_spec(specs_dir, "FEAT-001", links=JIRA_LINK)
+        out = tmp_path / "r.html"
+        report.write_report(mock_cfg, out)
+        html = out.read_text()
+        assert "function safeUrl" in html
+        assert "/^https?:\\/\\//i.test(url)" in html

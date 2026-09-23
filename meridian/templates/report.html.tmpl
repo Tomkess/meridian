@@ -232,6 +232,36 @@
   }
   .card .blocked b { font-weight: 600; }
 
+  .card .links {
+    margin-top: 6px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .card .lk {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 2px 5px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font-size: 10.5px;
+    color: var(--ink-faint);
+    text-decoration: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  a.lk:hover { border-color: var(--st-done); color: var(--ink); }
+  .card .lk-kind {
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    font-size: 9px;
+    font-weight: 600;
+    opacity: .75;
+  }
+
   .bar {
     margin-top: 7px;
     height: 5px;
@@ -457,6 +487,15 @@
       .replace(/'/g, "&#39;");
   }
 
+  // FEAT-029: a link's URL comes from spec frontmatter, which is ordinary text
+  // a person (or an agent) typed. Escaping alone does not make it safe to put
+  // in an href — `javascript:` survives escaping intact — so the scheme is
+  // allowlisted. Anything else renders as plain text, never as an anchor.
+  function safeUrl(value) {
+    var url = String(value === null || value === undefined ? "" : value).trim();
+    return /^https?:\/\//i.test(url) ? url : null;
+  }
+
   var d = DATA || {};
   var features = d.features || [];
   var signals = d.signals || {};
@@ -517,6 +556,24 @@
     // which is the one thing the board is meant to save them.
     if (f.status === "blocked" && f.blocked_by) {
       html += '<div class="blocked"><b>blocked:</b> ' + esc(f.blocked_by) + '</div>';
+    }
+
+    // The origin ticket/thread/doc, clickable. Without this a link survives
+    // only as a filename under sources/, which is what FEAT-029 set out to fix.
+    if (f.links && f.links.length) {
+      html += '<div class="links">' + f.links.map(function (ln) {
+        var kind = esc(ln.kind || "web");
+        var label = esc(ln.external_id || ln.url || ln.kind || "link");
+        var title = esc(
+          (ln.url || "") + (ln.fetched_at ? " · fetched " + ln.fetched_at : "")
+        );
+        var body = '<span class="lk-kind">' + kind + '</span>' + label;
+        var href = safeUrl(ln.url);
+        return href
+          ? '<a class="lk" href="' + esc(href) + '" title="' + title +
+            '" target="_blank" rel="noopener noreferrer">' + body + '</a>'
+          : '<span class="lk" title="' + title + '">' + body + '</span>';
+      }).join("") + '</div>';
     }
 
     if (f.tasks && f.tasks.total) {

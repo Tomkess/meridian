@@ -478,6 +478,11 @@ def status(
     for s in specs:
         feat_id = str(s.get("id", "?")).upper()
         name = str(s.get("name", "Untitled"))
+        # FEAT-029: mark a feature that carries a typed external origin, so the
+        # table answers "which of these is grounded in a real ticket".
+        link_count = len([ln for ln in (s.get("links") or []) if isinstance(ln, dict)])
+        if link_count:
+            name = f"{name} ⧉{link_count}"
         goal = str(s.get("goal") or "—")
         status_val = str(s.get("status", "idea"))
         appetite_val = str(s.get("appetite") or "—")
@@ -807,8 +812,26 @@ def new(
         None, "--appetite", "-a",
         help=f"Time appetite: {' | '.join(APPETITE_VALUES)}",
     ),
+    source: str | None = typer.Option(
+        None, "--source",
+        help=(
+            "Link the idea to its origin: a Jira/Confluence/Slack/Sheets URL, "
+            "or the jira:KEY-123 shorthand"
+        ),
+    ),
+    source_file: Path | None = typer.Option(
+        None, "--source-file",
+        help="Markdown the agent fetched for --source (Meridian holds no credentials)",
+    ),
+    fetched_by: str | None = typer.Option(
+        None, "--fetched-by",
+        help="Who fetched --source-file, e.g. 'claude-opus-5 (agent)'",
+    ),
 ):
     """Quick-capture a new idea and write a stub spec."""
+    if source is None and source_file is not None:
+        console.print("[red]Error:[/red] --source-file needs --source.")
+        raise typer.Exit(1)
     if appetite and appetite not in APPETITE_VALUES:
         console.print(
             f"[red]Error:[/red] Invalid appetite '{appetite}'. "
@@ -839,6 +862,14 @@ def new(
     if appetite:
         label = APPETITE_LABELS.get(appetite, appetite)
         console.print(f"  Appetite: [blue]{appetite}[/blue] ({label})")
+
+    # The spec exists before the link is resolved, on purpose: a connector
+    # problem must cost the link, never the capture (FEAT-029).
+    if source is not None:
+        _ingest_typed_link(
+            feat_id.lower(), source, source_file, fetched_by=fetched_by
+        )
+
     console.print(
         f"  Run [bold]/spec[/bold] to elaborate, "
         f"or [bold]meridian enrich {feat_id.lower()} <source>[/bold] to add research."
@@ -1056,8 +1087,24 @@ def enrich(
         False, "--vision/--no-vision",
         help="Fallback: describe the image with the configured Ollama vision model",
     ),
+    source: str | None = typer.Option(
+        None, "--source",
+        help=(
+            "Typed external source: a Jira/Confluence/Slack/Sheets URL, or the "
+            "jira:KEY-123 shorthand"
+        ),
+    ),
+    source_file: Path | None = typer.Option(
+        None, "--source-file",
+        help="Markdown the agent fetched for --source (Meridian holds no credentials)",
+    ),
+    fetched_by: str | None = typer.Option(
+        None, "--fetched-by",
+        help="Who fetched --source-file, e.g. 'claude-opus-5 (agent)'",
+    ),
 ):
-    """Ingest PDFs, URLs, text files, or an annotated screenshot into a feature's research corpus."""
+    """Ingest PDFs, URLs, text files, an annotated screenshot, or a typed
+    external link into a feature's research corpus."""
     from meridian.enrich import (
         enrich_feature,
         expand_sources,
@@ -1066,6 +1113,22 @@ def enrich(
     )
 
     given = list(sources or [])
+
+    # ── Typed external link (FEAT-029) ─────────────────────────────────────
+    if source is not None:
+        if given or latest_screenshot or from_clipboard:
+            console.print(
+                "[red]Error:[/red] --source is its own path — pass it alone, "
+                "not with a source path or a capture flag."
+            )
+            raise typer.Exit(1)
+        _ingest_typed_link(
+            feature_id, source, source_file, refresh=refresh, fetched_by=fetched_by
+        )
+        return
+    if source_file is not None:
+        console.print("[red]Error:[/red] --source-file needs --source.")
+        raise typer.Exit(1)
 
     # ── Argument validation, before touching disk ───────────────────────────
     if latest_screenshot and from_clipboard:
@@ -1193,6 +1256,75 @@ def _report_source_failure(target: str, message: str, *, single: bool) -> None:
         return
     first_line = message.strip().splitlines()[0] if message.strip() else "failed"
     console.print(f"[red]✗[/red] [bold]{Path(target).name}[/bold] — {first_line}")
+
+
+def _ingest_typed_link(
+    feature_id: str,
+    source: str,
+    source_file: Path | None,
+    *,
+    refresh: bool = False,
+    fetched_by: str | None = None,
+) -> dict:
+    """Shared by `enrich --source` and `new --source` (FEAT-029).
+
+    The CLI never authenticates: an agent fetches the content through an MCP
+    connector and passes it as ``--source-file``. Without it, a connector kind
+    refuses rather than recording a link whose text was never ingested.
+    """
+    from meridian.enrich import ingest_link
+    from meridian.links import parse_source_ref
+
+    cfg = _config()
+    try:
+        ref = parse_source_ref(source)
+    except ValueError as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise typer.Exit(1)
+
+    content: str | None = None
+    if source_file is not None:
+        path = Path(source_file).expanduser()
+        if not path.exists():
+            console.print(f"[red]Error:[/red] --source-file not found: {path}")
+            raise typer.Exit(1)
+        content = path.read_text(errors="replace")
+
+    try:
+        with console.status(f"Embedding [bold]{ref.kind.value}[/bold] source…"):
+            result = ingest_link(
+                cfg, feature_id, ref,
+                content=content, refresh=refresh, fetched_by=fetched_by,
+            )
+    except (FileNotFoundError, RuntimeError) as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise typer.Exit(1)
+
+    _report_link(result, ref)
+    return result
+
+
+def _report_link(result: dict, ref) -> None:
+    """Print the outcome line for a typed link ingest — ingested or unchanged."""
+    origin = ref.external_id or ref.url
+    label = f"{ref.kind.value}:{origin}"
+    if result.get("skipped"):
+        console.print(
+            f"[dim]↷[/dim] [bold]{result['feat_id']}[/bold] ← {label} "
+            f"([dim]{result.get('reason', 'unchanged')} — nothing re-embedded[/dim])"
+        )
+        return
+    chunks = result["chunks"]
+    reused = result.get("reused") or 0
+    detail = (
+        f"{chunks} chunks · {result.get('embedded', chunks)} embedded, {reused} reused"
+        if reused else f"{chunks} chunks embedded"
+    )
+    console.print(
+        f"[green]✓[/green] [bold]{result['feat_id']}[/bold] ← {label} "
+        f"([dim]{detail}[/dim])"
+    )
+    console.print(f"  [dim]{result['source']} · {ref.url}[/dim]")
 
 
 def _report_enrich(result: dict) -> None:
