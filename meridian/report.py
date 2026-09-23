@@ -114,6 +114,8 @@ def build_payload(cfg, *, specs: list[dict[str, Any]] | None = None) -> dict[str
                         "url": str(link.get("url") or ""),
                         "external_id": link.get("external_id"),
                         "fetched_at": link.get("fetched_at"),
+                        # FEAT-030: when this source was last told what was built.
+                        "posted_at": link.get("posted_at"),
                     }
                     for link in (s.get("links") or [])
                     if isinstance(link, dict)

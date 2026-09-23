@@ -68,6 +68,11 @@ whose text was never ingested. Never silently drop the link either.
 An unrecognised URL is not an error: it is recorded as `kind: web` and fetched anonymously by
 the CLI, so `meridian enrich <feat-id> <url>` remains the right call for an ordinary web page.
 
+**The loop closes.** Once work on a linked feature has happened, `/report-back` drafts a
+summary of it and — after an explicit human yes — posts it back to the same ticket or thread
+through the same connector. Ingestion is only half of it; the source deserves to learn what
+became of what it seeded.
+
 ## Why this skill exists
 
 An image attached in chat reaches you as pixels with **no filesystem path**, so you can see it but

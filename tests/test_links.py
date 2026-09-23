@@ -2,6 +2,7 @@
 import pytest
 
 from meridian.links import (
+    REPORT_TOOLS,
     LinkEntry,
     SourceKind,
     canonical_url,
@@ -10,6 +11,8 @@ from meridian.links import (
     merge_links,
     missing_connector_error,
     parse_source_ref,
+    reportable_kinds,
+    unsupported_kind_error,
     with_source_file,
 )
 
@@ -280,3 +283,107 @@ class TestMissingConnectorError:
             "https://gooddata.slack.com/archives/C05ABCD/p1727100000123456"
         )
         assert "slack_read_thread" in missing_connector_error(ref)
+
+
+# ── FEAT-030: outbound report-back fields ────────────────────────────────── #
+
+
+class TestPostedFields:
+    def _entry(self, **overrides):
+        base = dict(
+            kind="jira",
+            url="https://gooddata.atlassian.net/browse/AIS-55",
+            external_id="AIS-55",
+            fetched_at="2026-09-23",
+            source_file="sources/jira-ais-55.link.md",
+        )
+        base.update(overrides)
+        return LinkEntry(**base)
+
+    def test_round_trip_with_all_posted_fields(self):
+        entry = self._entry(
+            posted_at="2026-09-30",
+            posted_comment_url="https://x/browse/AIS-55?focusedCommentId=1",
+            posted_report="reports/jira-AIS-55-2026-09-30.report.md",
+        )
+        assert LinkEntry.from_frontmatter(entry.to_frontmatter()) == entry
+
+    def test_round_trip_with_no_posted_fields(self):
+        entry = self._entry()
+        assert LinkEntry.from_frontmatter(entry.to_frontmatter()) == entry
+        assert entry.posted_at is None
+
+    def test_posted_keys_omitted_when_none(self):
+        """Not cosmetic — see the merge-preservation test below."""
+        row = self._entry().to_frontmatter()
+        assert "posted_at" not in row
+        assert "posted_comment_url" not in row
+        assert "posted_report" not in row
+
+    def test_posted_keys_present_when_set(self):
+        row = self._entry(posted_at="2026-09-30").to_frontmatter()
+        assert row["posted_at"] == "2026-09-30"
+        assert "posted_comment_url" not in row  # still None, still omitted
+
+    def test_feat_029_shaped_row_loads_unchanged(self):
+        """A link written before FEAT-030 must load with no KeyError."""
+        legacy = {
+            "kind": "jira",
+            "url": "https://gooddata.atlassian.net/browse/AIS-55",
+            "external_id": "AIS-55",
+            "fetched_at": "2026-09-23",
+            "source_file": "sources/jira-ais-55.link.md",
+        }
+        entry = LinkEntry.from_frontmatter(legacy)
+        assert entry.posted_at is None
+        assert entry.external_id == "AIS-55"
+
+    def test_re_ingest_does_not_erase_a_recorded_post(self):
+        """The subtlest bug in the feature.
+
+        `enrich --source <same url> --refresh` builds a fresh LinkEntry with
+        posted_at=None. Without the omit-when-None rule, merge_links' update()
+        would overwrite the recorded date and silently disarm the double-post
+        guard — a duplicate Jira comment caused by an unrelated re-ingest.
+        """
+        stored = [self._entry(posted_at="2026-09-30").to_frontmatter()]
+        fresh = with_source_file(
+            parse_source_ref("https://gooddata.atlassian.net/browse/AIS-55"),
+            "2026-10-05",
+            "sources/jira-ais-55.link.md",
+        )
+
+        merged = merge_links(stored, fresh)
+
+        assert len(merged) == 1
+        assert merged[0]["posted_at"] == "2026-09-30"   # survived
+        assert merged[0]["fetched_at"] == "2026-10-05"  # refreshed
+
+    def test_merge_still_upserts_when_stored_row_has_extra_posted_keys(self):
+        stored = [
+            self._entry(
+                posted_at="2026-09-30",
+                posted_report="reports/jira-AIS-55-2026-09-30.report.md",
+            ).to_frontmatter()
+        ]
+        merged = merge_links(stored, self._entry(fetched_at="2026-10-05"))
+        assert len(merged) == 1
+        assert merged[0]["posted_report"].endswith(".report.md")
+
+
+class TestReportTools:
+    def test_jira_maps_to_the_exact_tool_the_skill_quotes(self):
+        # Asserted against a literal so a rename breaks the test, not the runtime.
+        assert REPORT_TOOLS[SourceKind.JIRA] == (
+            "mcp__claude_ai_Atlassian__addCommentToJiraIssue"
+        )
+
+    def test_only_jira_is_reportable_today(self):
+        assert reportable_kinds() == frozenset({SourceKind.JIRA})
+
+    @pytest.mark.parametrize("kind", [SourceKind.SLACK, SourceKind.CONFLUENCE, SourceKind.SHEET])
+    def test_unsupported_kinds_name_jira_as_the_shipped_one(self, kind):
+        message = unsupported_kind_error(kind)
+        assert kind.value in message
+        assert "jira" in message
+        assert "nothing was drafted or posted" in message

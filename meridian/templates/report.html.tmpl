@@ -261,6 +261,7 @@
     font-weight: 600;
     opacity: .75;
   }
+  .card .lk-back { font-size: 9px; opacity: .7; }
 
   .bar {
     margin-top: 7px;
@@ -565,8 +566,13 @@
         var kind = esc(ln.kind || "web");
         var label = esc(ln.external_id || ln.url || ln.kind || "link");
         var title = esc(
-          (ln.url || "") + (ln.fetched_at ? " · fetched " + ln.fetched_at : "")
+          (ln.url || "") + (ln.fetched_at ? " · fetched " + ln.fetched_at : "") +
+          (ln.posted_at ? " · reported back " + ln.posted_at : "")
         );
+        // FEAT-030: ↩ marks a source that has been told what was built.
+        if (ln.posted_at) {
+          label += ' <span class="lk-back">↩' + esc(ln.posted_at) + '</span>';
+        }
         var body = '<span class="lk-kind">' + kind + '</span>' + label;
         var href = safeUrl(ln.url);
         return href

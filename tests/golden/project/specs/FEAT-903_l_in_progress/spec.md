@@ -9,6 +9,13 @@ depends_on: [feat-902]
 enables: []
 created: 2026-03-01
 updated: 2026-05-20
+sources: ['sources/jira-dash-42.link.md']
+links:
+- kind: jira
+  url: https://example.atlassian.net/browse/DASH-42
+  external_id: DASH-42
+  fetched_at: '2026-03-01'
+  source_file: sources/jira-dash-42.link.md
 ---
 
 ## Summary

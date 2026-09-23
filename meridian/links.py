@@ -50,6 +50,20 @@ CONNECTOR_TOOLS: dict[SourceKind, str] = {
     SourceKind.SHEET: "mcp__claude_ai_Google_Drive__read_file_content",
 }
 
+#: FEAT-030, the outbound half: which MCP tool posts a report back to a source.
+#: Only the kinds listed here can be reported to — the others are not absent by
+#: oversight, they are unshipped, and :func:`unsupported_kind_error` says so
+#: rather than letting a Jira-shaped comment reach a channel that would mangle
+#: it. Slack and Confluence join this table when their paths ship.
+REPORT_TOOLS: dict[SourceKind, str] = {
+    SourceKind.JIRA: "mcp__claude_ai_Atlassian__addCommentToJiraIssue",
+}
+
+
+def reportable_kinds() -> frozenset[SourceKind]:
+    """The kinds a report-back can currently be posted to."""
+    return frozenset(REPORT_TOOLS)
+
 
 def _is_url(s: str) -> bool:
     return s.startswith(("http://", "https://"))
@@ -258,10 +272,14 @@ def link_filename(ref: SourceRef) -> str:
 class LinkEntry:
     """One ``links:`` row in spec frontmatter.
 
-    Every field is required: a link only ever exists fetched. There is no
-    pending state, because ``--source`` is always run from an interactive agent
-    session that either supplies the content or fails before anything is
+    The first five fields are required: a link only ever exists fetched. There
+    is no pending state, because ``--source`` is always run from an interactive
+    agent session that either supplies the content or fails before anything is
     written.
+
+    The ``posted_*`` fields (FEAT-030) record the *outbound* half — when a
+    report-back was posted to this source, and where the evidence lives. They
+    are optional because most links have never been reported on.
     """
 
     kind: str
@@ -269,20 +287,35 @@ class LinkEntry:
     external_id: str | None
     fetched_at: str
     source_file: str
+    posted_at: str | None = None
+    posted_comment_url: str | None = None
+    posted_report: str | None = None
 
     def to_frontmatter(self) -> dict[str, Any]:
         """Plain scalars only — YAML round-trips these without type drift.
 
         A ``datetime.date`` would reload as a different type and make
         ``save_spec``'s no-op comparison see a diff on every write.
+
+        The ``posted_*`` keys are **omitted when None** rather than written as
+        nulls. This is not cosmetic: ``merge_links`` upserts with
+        ``dict.update``, so a later ``enrich --source <same url> --refresh``
+        builds a fresh entry with ``posted_at=None`` and would otherwise
+        overwrite a recorded date — erasing the double-post guard as a side
+        effect of an unrelated re-ingest.
         """
-        return {
+        row: dict[str, Any] = {
             "kind": str(self.kind),
             "url": self.url,
             "external_id": self.external_id,
             "fetched_at": self.fetched_at,
             "source_file": self.source_file,
         }
+        for key in ("posted_at", "posted_comment_url", "posted_report"):
+            value = getattr(self, key)
+            if value is not None:
+                row[key] = value
+        return row
 
     @classmethod
     def from_frontmatter(cls, data: dict[str, Any]) -> "LinkEntry":
@@ -293,6 +326,9 @@ class LinkEntry:
             external_id=data.get("external_id"),
             fetched_at=str(data.get("fetched_at") or ""),
             source_file=str(data.get("source_file") or ""),
+            posted_at=data.get("posted_at"),
+            posted_comment_url=data.get("posted_comment_url"),
+            posted_report=data.get("posted_report"),
         )
 
 
@@ -343,6 +379,21 @@ def missing_connector_error(ref: SourceRef) -> str:
         f"then re-run with --source-file <path>.\n"
         f"If that connector is not authorized in this session, say so rather "
         f"than dropping the link."
+    )
+
+
+def unsupported_kind_error(kind: SourceKind | str) -> str:
+    """The message shown when a link's kind cannot be reported back to yet.
+
+    Refusing beats improvising: a Slack thread rendered as a Jira comment is
+    not a degraded result, it is a wrong message in someone else's channel.
+    """
+    name = kind.value if isinstance(kind, SourceKind) else str(kind)
+    shipped = ", ".join(sorted(k.value for k in REPORT_TOOLS))
+    return (
+        f"Reporting back to a {name} source is not supported yet — "
+        f"only {shipped} ships today.\n"
+        f"The link is recorded and unchanged; nothing was drafted or posted."
     )
 
 

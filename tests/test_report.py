@@ -719,6 +719,7 @@ class TestLinksInPayload:
         write_spec(specs_dir, "FEAT-001", links=JIRA_LINK)
         row = report.build_payload(mock_cfg)["features"][0]["links"][0]
 
+        assert row["posted_at"] is None  # FEAT-030: never reported yet
         assert row["kind"] == "jira"
         assert row["url"] == "https://gooddata.atlassian.net/browse/AIS-55"
         assert row["external_id"] == "AIS-55"
@@ -751,3 +752,27 @@ class TestLinksInHtml:
         html = out.read_text()
         assert "function safeUrl" in html
         assert "/^https?:\\/\\//i.test(url)" in html
+
+
+POSTED_LINK = (
+    "[{kind: jira, url: 'https://gooddata.atlassian.net/browse/AIS-55', "
+    "external_id: AIS-55, fetched_at: '2026-09-23', "
+    "source_file: 'sources/jira-ais-55.link.md', posted_at: '2026-09-30'}]"
+)
+
+
+class TestReportedBackSurfacing:
+    """FEAT-030: a source that has been told what was built says so."""
+
+    def test_posted_at_reaches_the_payload(self, mock_cfg, specs_dir):
+        write_spec(specs_dir, "FEAT-001", links=POSTED_LINK)
+        row = report.build_payload(mock_cfg)["features"][0]["links"][0]
+        assert row["posted_at"] == "2026-09-30"
+
+    def test_posted_at_reaches_the_rendered_page(self, mock_cfg, specs_dir, tmp_path):
+        write_spec(specs_dir, "FEAT-001", links=POSTED_LINK)
+        out = tmp_path / "r.html"
+        report.write_report(mock_cfg, out)
+        html = out.read_text()
+        assert "2026-09-30" in html
+        assert "lk-back" in html

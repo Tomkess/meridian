@@ -480,9 +480,14 @@ def status(
         name = str(s.get("name", "Untitled"))
         # FEAT-029: mark a feature that carries a typed external origin, so the
         # table answers "which of these is grounded in a real ticket".
-        link_count = len([ln for ln in (s.get("links") or []) if isinstance(ln, dict)])
-        if link_count:
-            name = f"{name} ⧉{link_count}"
+        spec_links = [ln for ln in (s.get("links") or []) if isinstance(ln, dict)]
+        if spec_links:
+            name = f"{name} ⧉{len(spec_links)}"
+            # FEAT-030: ↩ says the source has been told what was built, so the
+            # table answers "which of these still owes its ticket an update".
+            reported = [str(ln["posted_at"]) for ln in spec_links if ln.get("posted_at")]
+            if reported:
+                name = f"{name} ↩{max(reported)}"
         goal = str(s.get("goal") or "—")
         status_val = str(s.get("status", "idea"))
         appetite_val = str(s.get("appetite") or "—")
@@ -661,6 +666,171 @@ def report_cmd(
         # a reason to report failure for work that succeeded.
         if not webbrowser.open(written.resolve().as_uri()):
             console.print("  [yellow]⚠[/yellow]  Could not open a browser.")
+
+
+# --------------------------------------------------------------------------- #
+# report-back  — tell a linked source what was built (FEAT-030)
+# --------------------------------------------------------------------------- #
+
+_REPORT_BACK_HELP = (
+    "Compose a report back to a feature's linked source — or record one that was "
+    "posted.\n\n"
+    "Two modes, both offline. Without --record it composes a draft from the spec's "
+    "state and the commits since the link was captured, writes it to a file and "
+    "prints it; nothing is sent and nothing in the spec changes. An agent then shows "
+    "that draft, waits for an explicit human yes, posts it through its own MCP "
+    "connector, and calls --record to write posted_at back.\n\n"
+    "Meridian never posts. It holds no credentials and opens no connection — the "
+    "same split that governs --source in the inbound direction."
+)
+
+
+@app.command(name="report-back", help=_REPORT_BACK_HELP)
+def report_back_cmd(
+    feature_id: str = typer.Argument(..., help="Feature ID (e.g. feat-030)"),
+    link: str | None = typer.Option(
+        None, "--link",
+        help="Which link, by URL or external id, when the feature has several",
+    ),
+    force: bool = typer.Option(
+        False, "--force",
+        help="Compose again even though a report was already posted for this link",
+    ),
+    out: Path | None = typer.Option(
+        None, "--out", "-o", help="Write the draft here instead of a scratch path",
+    ),
+    record: bool = typer.Option(
+        False, "--record",
+        help="Record a post that already happened (requires --posted-at)",
+    ),
+    posted_at: str | None = typer.Option(
+        None, "--posted-at", help="ISO date the comment was posted (with --record)",
+    ),
+    comment_url: str | None = typer.Option(
+        None, "--comment-url", help="Permalink the connector returned, when it has one",
+    ),
+    draft: Path | None = typer.Option(
+        None, "--draft", help="The approved draft to file as the record (with --record)",
+    ),
+    posted_by: str | None = typer.Option(
+        None, "--posted-by", help="Who posted it, e.g. 'claude-opus-5 (agent)'",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit JSON instead of prose"),
+):
+    from meridian.links import REPORT_TOOLS, SourceKind
+    from meridian.report_back import ReportBackError, compose_report, record_post
+    from meridian.specs import load_spec
+
+    # Validate the mode split before touching disk: a half-understood invocation
+    # must not leave a draft on disk or a date in frontmatter.
+    if record and posted_at is None:
+        console.print("[red]Error:[/red] --record needs --posted-at <iso-date>.")
+        raise typer.Exit(1)
+    if posted_at is not None and not record:
+        console.print("[red]Error:[/red] --posted-at only applies with --record.")
+        raise typer.Exit(1)
+    if record and out is not None:
+        console.print("[red]Error:[/red] --out composes a draft; it does not apply to --record.")
+        raise typer.Exit(1)
+    if not record and (comment_url or draft or posted_by):
+        console.print(
+            "[red]Error:[/red] --comment-url/--draft/--posted-by apply to --record only."
+        )
+        raise typer.Exit(1)
+
+    cfg = _config()
+
+    if record:
+        try:
+            result = record_post(
+                cfg, feature_id, posted_at or "",
+                link_arg=link, draft_path=draft,
+                comment_url=comment_url, posted_by=posted_by,
+            )
+        except (ReportBackError, FileNotFoundError) as e:
+            console.print(f"[red]Error:[/red] {e}")
+            raise typer.Exit(1)
+        if as_json:
+            console.print_json(data=result)
+            return
+        console.print(
+            f"[green]✓[/green] [bold]{result['feat_id']}[/bold] → "
+            f"{result['external_id'] or result['url']} "
+            f"([dim]recorded {result['posted_at']}[/dim])"
+        )
+        if result.get("report"):
+            console.print(f"  [dim]filed {result['report']}[/dim]")
+        return
+
+    # ── Compose mode: reads only. No MCP call, no frontmatter write. ────────
+    from meridian.enrich import _find_spec_path
+    from meridian.report_back import select_link
+
+    try:
+        spec_path = _find_spec_path(cfg, feature_id.upper())
+        spec_data = load_spec(spec_path)
+        chosen = select_link(spec_data, feature_id, link, force=force)
+        report = compose_report(cfg, feature_id, chosen, spec_data)
+    except (ReportBackError, FileNotFoundError) as e:
+        console.print(f"[red]Error:[/red] {e}")
+        raise typer.Exit(1)
+
+    if out is not None:
+        draft_path = Path(out).expanduser()
+        draft_path.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        draft_path = Path(tempfile.gettempdir()) / (
+            f"meridian-report-{report.feat_id}-{chosen.kind}-"
+            f"{(chosen.external_id or 'link').replace('/', '-')}-{stamp}.md"
+        )
+    draft_path.write_text(report.markdown)
+
+    if as_json:
+        console.print_json(data={
+            "feat_id": report.feat_id,
+            "draft_path": str(draft_path),
+            "commits": len(report.commits),
+            "ac_checked": report.ac_checked,
+            "ac_total": report.ac_total,
+            "anchor": report.anchor,
+            "link": {
+                "kind": chosen.kind,
+                "url": chosen.url,
+                "external_id": chosen.external_id,
+                "posted_at": chosen.posted_at,
+                "tool": REPORT_TOOLS.get(SourceKind(chosen.kind), ""),
+            },
+        })
+        return
+
+    _report_report_back(report, chosen, draft_path)
+
+
+def _report_report_back(report, link, draft_path: Path) -> None:
+    """Print the composed draft and what the agent must do with it."""
+    from meridian.links import REPORT_TOOLS, SourceKind
+
+    target = link.external_id or link.url
+    detail = [f"{len(report.commits)} commit{'s' if len(report.commits) != 1 else ''}"]
+    if report.ac_total:
+        detail.append(f"AC {report.ac_checked}/{report.ac_total}")
+    detail.append(f"since {report.anchor}")
+
+    console.print(
+        f"[green]✓[/green] Drafted [bold]{report.feat_id}[/bold] → "
+        f"{link.kind}:{target} ([dim]{' · '.join(detail)}[/dim])"
+    )
+    console.print(f"  [dim]{draft_path}[/dim]\n")
+    console.print(report.markdown)
+    console.print(
+        "\n[yellow]Not posted.[/yellow] Show this draft to the user, wait for an "
+        "explicit yes, then post it with "
+        f"[bold]{REPORT_TOOLS.get(SourceKind(link.kind), 'the connector')}[/bold] "
+        f"and record it:\n"
+        f"  [dim]meridian report-back {report.feat_id.lower()} --record "
+        f"--posted-at <iso> --draft {draft_path}[/dim]"
+    )
 
 
 # --------------------------------------------------------------------------- #
