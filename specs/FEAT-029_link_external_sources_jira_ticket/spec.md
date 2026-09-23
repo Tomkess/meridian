@@ -8,7 +8,8 @@ confidence: medium
 created: '2026-09-23'
 cycle: null
 depends_on: []
-enables: []
+enables:
+- feat-030
 goal: goal-01
 id: feat-029
 links:
