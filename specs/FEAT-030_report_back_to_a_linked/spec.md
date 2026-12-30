@@ -22,7 +22,7 @@ name: 'Report back to a linked source what was built. ''meridian report-back <fe
   typed links and inverts their direction while keeping the same credential boundary:
   the CLI composes, the agent transmits, Meridian holds no credentials.'
 sources: []
-status: done
+status: in-production
 tags: []
 updated: '2026-12-30'
 ---
