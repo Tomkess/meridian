@@ -1,5 +1,6 @@
 """FEAT-031 — local document reading: reader stamp, extraction routing, fallbacks."""
 import dataclasses
+from pathlib import Path
 
 import pytest
 
@@ -292,3 +293,124 @@ class TestDocReaderModelsAndOcr:
             (layout.repo_id, layout.revision),
             (captured["repo_id"], captured["revision"]),
         )
+
+
+class TestConvertToMarkdown:
+    """FEAT-031 task 10: the docling call, with docling itself faked."""
+
+    @staticmethod
+    def _install(monkeypatch: pytest.MonkeyPatch, *, models_ready: bool, convert: object) -> None:
+        import meridian.doc_reader as dr
+
+        monkeypatch.setattr(
+            dr,
+            "status",
+            lambda: dr.DocReaderStatus(installed=True, version="2.159.2", models_ready=models_ready, ocr_engine="auto"),
+        )
+
+        class FakeConverter:
+            def convert(self, path: object, raises_on_error: bool) -> object:
+                assert raises_on_error is True
+                return convert(path)  # type: ignore[operator]
+
+        monkeypatch.setattr(dr, "_converter", lambda engine: FakeConverter())
+
+    @staticmethod
+    def _result(markdown: str) -> object:
+        import types
+
+        def export_to_markdown(image_placeholder: str = "<!-- image -->") -> str:
+            return markdown.replace("<!-- image -->", image_placeholder)
+
+        return types.SimpleNamespace(document=types.SimpleNamespace(export_to_markdown=export_to_markdown))
+
+    def test_not_installed(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        import meridian.doc_reader as dr
+
+        monkeypatch.setattr(dr, "status", lambda: dr.DocReaderStatus(installed=False, version=None))
+        with pytest.raises(dr.DoclingUnavailable, match="x.pdf: docling is not installed"):
+            dr.convert_to_markdown(tmp_path / "x.pdf")
+
+    def test_returns_markdown_without_image_placeholders(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        import meridian.doc_reader as dr
+
+        self._install(monkeypatch, models_ready=True, convert=lambda p: self._result("# T\n<!-- image -->\n| a |\n"))
+        assert dr.convert_to_markdown(tmp_path / "x.pdf") == "# T\n\n| a |\n"
+
+    def test_offline_only_while_converting_when_models_are_cached(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import os
+
+        import meridian.doc_reader as dr
+
+        monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+        seen: list[str | None] = []
+        self._install(
+            monkeypatch,
+            models_ready=True,
+            convert=lambda p: seen.append(os.environ.get("HF_HUB_OFFLINE")) or self._result("ok"),
+        )
+        dr.convert_to_markdown(tmp_path / "x.pdf")
+        assert seen == ["1"]
+        assert "HF_HUB_OFFLINE" not in os.environ
+
+    def test_online_when_models_are_missing(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        import os
+
+        import meridian.doc_reader as dr
+
+        monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+        seen: list[str | None] = []
+        self._install(
+            monkeypatch,
+            models_ready=False,
+            convert=lambda p: seen.append(os.environ.get("HF_HUB_OFFLINE")) or self._result("ok"),
+        )
+        dr.convert_to_markdown(tmp_path / "x.pdf")
+        assert seen == [None]
+
+    def test_hub_constant_is_patched_and_restored(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import sys
+        import types
+
+        import meridian.doc_reader as dr
+
+        constants = types.ModuleType("huggingface_hub.constants")
+        constants.HF_HUB_OFFLINE = False  # type: ignore[attr-defined]
+        hub = types.ModuleType("huggingface_hub")
+        hub.constants = constants  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+        monkeypatch.setitem(sys.modules, "huggingface_hub.constants", constants)
+        with dr._hub_offline(True):
+            assert constants.HF_HUB_OFFLINE is True  # type: ignore[attr-defined]
+        assert constants.HF_HUB_OFFLINE is False  # type: ignore[attr-defined]
+
+    def test_file_failure_is_a_conversion_error(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        import meridian.doc_reader as dr
+
+        def boom(path: object) -> object:
+            raise ValueError("encrypted PDF")
+
+        self._install(monkeypatch, models_ready=True, convert=boom)
+        with pytest.raises(dr.DoclingConversionError, match="x.pdf: docling could not read this file: encrypted"):
+            dr.convert_to_markdown(tmp_path / "x.pdf")
+
+    @pytest.mark.parametrize("cause", ["hub", "connection"])
+    def test_model_load_failure_is_unavailable(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cause: str
+    ) -> None:
+        import meridian.doc_reader as dr
+
+        class LocalEntryNotFoundError(Exception):
+            pass
+
+        LocalEntryNotFoundError.__module__ = "huggingface_hub.errors"
+        inner: Exception = LocalEntryNotFoundError("not in cache") if cause == "hub" else ConnectionError("offline")
+
+        def boom(path: object) -> object:
+            raise RuntimeError("Conversion failed") from inner
+
+        self._install(monkeypatch, models_ready=False, convert=boom)
+        with pytest.raises(dr.DoclingUnavailable, match="x.pdf: docling models could not be loaded"):
+            dr.convert_to_markdown(tmp_path / "x.pdf")

@@ -34,7 +34,7 @@ missing offline, #8 docling fails on a file, #9 re-extract, #10 reader recorded,
 - [x] 9. Pin `DOCLING_MODEL_REPOS` from docling's model-download utility and implement `models_ready` with `huggingface_hub.snapshot_download(..., local_files_only=True)`; set `ocr_engine` to `ocrmac` when it imports on macOS.
        Pre: task 8 complete
        AC: #6, #7
-- [ ] 10. Implement `convert_to_markdown(path)` with a `functools.cache` converter, pipeline constants (`do_table_structure=True`, `do_ocr=True`, `force_full_page_ocr=False`, `OcrMacOptions` on macOS), `HF_HUB_OFFLINE=1` when models are ready, image placeholders dropped, and the `DoclingUnavailable` / `DoclingConversionError` exceptions.
+- [x] 10. Implement `convert_to_markdown(path)` with a `functools.cache` converter, pipeline constants (`do_table_structure=True`, `do_ocr=True`, `force_full_page_ocr=False`, `OcrMacOptions` on macOS), `HF_HUB_OFFLINE=1` when models are ready, image placeholders dropped, and the `DoclingUnavailable` / `DoclingConversionError` exceptions.
        Pre: task 9 complete
        AC: #1, #2, #3, #7, #8
 - [ ] 11. Timing run: docling on a 30-page text PDF and a 10-page scanned PDF, `force_full_page_ocr` False/True and default OCR vs `ocrmac`; record seconds per page and table survival in the spec, and change the constants only if the run contradicts the accepted defaults.
