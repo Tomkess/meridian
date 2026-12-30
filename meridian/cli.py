@@ -2244,7 +2244,7 @@ def init_project(
         f'project        = "{slugify_project(root.name)}"'
         "   # scopes this repo's rows in the shared index\n"
         'specs_path     = "specs"\n'
-        'lancedb_path   = "~/.meridian/lancedb"\n'
+        '# lancedb_path = "/abs/path"   # optional: defaults to $MERIDIAN_HOME/lancedb (~/.meridian/lancedb)\n'
         'ollama_model   = "mxbai-embed-large"\n'
         'reranker_model = "BAAI/bge-reranker-v2-m3"\n'
         'ollama_vision_model = ""   # optional: fallback describer for `enrich --vision`\n'

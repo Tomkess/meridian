@@ -204,7 +204,7 @@ stateDiagram-v2
 ```toml
 [meridian]
 specs_path     = "specs"
-lancedb_path   = "~/.meridian/lancedb"   # global by default — shared across branches
+# lancedb_path = "/abs/path"   # optional: defaults to $MERIDIAN_HOME/lancedb (~/.meridian/lancedb), shared across branches
 ollama_model   = "mxbai-embed-large"
 reranker_model = "BAAI/bge-reranker-v2-m3"
 
