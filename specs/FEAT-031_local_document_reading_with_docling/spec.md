@@ -96,9 +96,11 @@ that motivated it, bad document reading, does not need a cluster.
 - [ ] Given the `docs` extra, when the docling tests run, then they cover a table PDF, a
   scanned PDF, a DOCX and a PPTX from small committed fixtures, and assert on structure
   (a markdown table row, a heading), not on exact text.
-- [ ] Given a retrieval check over this repo's own corpus (≥ 10 questions whose answer
-  sits in a table or a scanned page), when run before and after re-extraction, then
-  recall@5 after is ≥ before, and both numbers are recorded in the PR.
+- [ ] Given a committed eval project under `tests/golden/retrieval_docs/` (four to six
+  made-up documents: tables, one scanned page, one DOCX, one PPTX) and ≥ 10 questions
+  whose answer sits in a table or a scanned page, when run with `pypdf` and then with
+  docling, then recall@5 with docling is ≥ with `pypdf`, and both numbers are recorded
+  in the PR. (This repo holds no PDF/DOCX/PPTX sources to test on.)
 
 ## Scope
 
@@ -158,10 +160,12 @@ that motivated it, bad document reading, does not need a cluster.
 
 ## Open Questions
 
-1. Are original PDFs kept under `sources/` after enrich, or only their extracted text?
-   If only the text, re-extraction needs the originals back, or it applies to new
-   sources only.
-2. Should docling's OCR run on every PDF, or only when `pypdf` finds no text on a page?
-   OCR on every page is slower; decide after timing real sources.
-3. Which OCR engine on macOS: docling's default or Apple's Vision framework (`ocrmac`)?
-   Decide in breakdown, after a test on a scanned source.
+None. Resolved 2026-12-30:
+
+1. Originals are kept: `save_source()` copies each local source into `sources/` and
+   writes its extracted `.txt` beside it, so re-extraction reaches every locally enriched
+   PDF. URL sources have no original.
+2. OCR runs only where needed: docling's default (`do_ocr=True`,
+   `force_full_page_ocr=False`), confirmed by a timing run on real PDFs.
+3. OCR engine: Apple Vision (`ocrmac`) on macOS when it imports, shipped in the `docs`
+   extra behind a darwin marker; docling's default elsewhere.
