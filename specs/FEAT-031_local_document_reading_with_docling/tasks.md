@@ -10,7 +10,7 @@ missing offline, #8 docling fails on a file, #9 re-extract, #10 reader recorded,
 - [x] 1. Add `stamp_reader()` and `split_reader_stamp()` to `meridian/enrich.py` (stamp line `<!-- meridian-reader: <reader> <version> -->`; unstamped file returns `(None, raw)`).
        Pre: none
        AC: #10
-- [ ] 2. Write tests for the stamp: round-trip, legacy unstamped file, a body starting with `<!--` that is not a stamp is left whole.
+- [x] 2. Write tests for the stamp: round-trip, legacy unstamped file, a body starting with `<!--` that is not a stamp is left whole.
        Pre: task 1 complete
        AC: #10
 - [ ] 3. Add the frozen `Extraction` dataclass (`text`, `reader`, `markdown`, `notice`) and `extract_source()` routing to today's extractors; keep `extract_text()` as a wrapper returning `.text`.
