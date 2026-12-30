@@ -19,7 +19,7 @@ missing offline, #8 docling fails on a file, #9 re-extract, #10 reader recorded,
 - [x] 4. Add `chunks_for_extracted()` (strip stamp, then `chunk_text()`), make `save_source()` write stamped text for non-`.txt` local sources, and route `enrich_feature()`, its cached-URL branch and `_chunks_for_source()` through it. No behaviour change.
        Pre: task 3 complete
        AC: #10
-- [ ] 5. Write the hash-stability guard (legacy unstamped `.txt`, `.link.md`, `.notes.md`: zero `embed` calls after upgrade and after stamping) and the enrich/rebuild agreement test; run the full suite.
+- [x] 5. Write the hash-stability guard (legacy unstamped `.txt`, `.link.md`, `.notes.md`: zero `embed` calls after upgrade and after stamping) and the enrich/rebuild agreement test; run the full suite.
        Pre: task 4 complete
        AC: #9, #11
 - [ ] 6. Add the `docs` extra to `pyproject.toml` (`docling>=2.159,<3`, `ocrmac>=1.0; sys_platform == 'darwin'`), mypy `ignore_missing_imports` overrides for `docling.*` and `ocrmac.*`, and regenerate `uv.lock`.

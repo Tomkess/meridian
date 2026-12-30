@@ -804,3 +804,74 @@ class TestLanceDbApiSurface:
         assert CONTENT_HASH in set(table.schema.names)
         assert table.count_rows() == 1
         assert table.search().limit(1).to_list()[0][CONTENT_HASH] == ""
+
+
+class TestReaderStampKeepsHashes:
+    """FEAT-031 — the reader stamp must never cost an embed.
+
+    Upgrading Meridian puts a ``<!-- meridian-reader: … -->`` line at the top of
+    every newly extracted ``<stem>.txt``. If that line reached the chunker, every
+    stamped source would hash differently from its stored rows and the next
+    rebuild would re-embed the whole corpus — the cost FEAT-023 removed.
+    """
+
+    def _legacy_corpus(self, cfg: MeridianConfig) -> Path:
+        legacy = _write_source(cfg, "FEAT-001", "paper.txt", _body("paper"))
+        _write_source(cfg, "FEAT-001", "jira-abc-1.link.md", "# Jira ABC-1\n\n" + _body("ticket"))
+        _write_source(
+            cfg,
+            "FEAT-002",
+            "shot.notes.md",
+            enrich_mod.render_sidecar("shot.png", "FEAT-002", _body("note"), _body("seen")),
+        )
+        return legacy
+
+    def test_upgrade_and_stamping_make_zero_embed_calls(
+        self, mock_cfg, counting_embed, monkeypatch
+    ) -> None:
+        legacy = self._legacy_corpus(mock_cfg)
+
+        # The corpus as a pre-FEAT-031 Meridian indexed it: plain chunk_text().
+        with monkeypatch.context() as m:
+            m.setattr(enrich_mod, "chunks_for_extracted", chunk_text)
+            first = reindex_all(mock_cfg)
+        assert first["embedded"] == counting_embed.count > 0
+
+        counting_embed.reset()
+        upgraded = reindex_all(mock_cfg)
+        assert counting_embed.count == 0, (
+            f"upgrading re-embedded {counting_embed.count} chunks of an unchanged corpus"
+        )
+        assert upgraded["skipped"] == upgraded["sources"] == first["sources"]
+
+        legacy.write_text(enrich_mod.stamp_reader(legacy.read_text(), "pypdf 6.12.1"))
+        counting_embed.reset()
+        stamped = reindex_all(mock_cfg)
+        assert counting_embed.count == 0, (
+            f"stamping a cached text re-embedded {counting_embed.count} chunks"
+        )
+        assert stamped["chunks"] == first["chunks"]
+
+    def test_enrich_and_rebuild_produce_the_same_chunks(
+        self, mock_cfg, counting_embed, monkeypatch, tmp_path
+    ) -> None:
+        """A PDF added by enrich is not paid for again by the next rebuild."""
+        _make_spec(mock_cfg, "FEAT-003")
+        pdf = tmp_path / "report.pdf"
+        pdf.write_bytes(b"%PDF-1.4 stand-in; the extractor is patched")
+        monkeypatch.setattr(enrich_mod, "_extract_pdf", lambda path: _body("report"))
+
+        enriched = enrich_mod.enrich_feature(mock_cfg, "feat-003", str(pdf))
+        assert enriched["embedded"] == counting_embed.count > 0
+
+        cached = mock_cfg.specs_path / "FEAT-003_demo" / "sources" / "report.txt"
+        reader, body = enrich_mod.split_reader_stamp(cached.read_text())
+        assert reader is not None and reader.startswith("pypdf ")
+        assert body == _body("report")
+
+        counting_embed.reset()
+        rebuilt = reindex_all(mock_cfg)
+        assert counting_embed.count == 0, (
+            f"the rebuild re-embedded {counting_embed.count} chunks enrich had just embedded"
+        )
+        assert rebuilt["chunks"] == enriched["chunks"]
