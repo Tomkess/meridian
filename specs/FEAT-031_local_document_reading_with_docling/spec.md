@@ -13,11 +13,11 @@ enables: []
 goal: goal-01
 id: feat-031
 links: []
-name: 'Local document reading with docling: PDFs (tables and scanned pages), Word and
-  PowerPoint files become structured markdown on the laptop, chunked by heading; pypdf
-  stays as the fallback'
+name: 'Local document reading with docling: PDFs (tables and scanned pages), Word
+  and PowerPoint files become structured markdown on the laptop, chunked by heading;
+  pypdf stays as the fallback'
 sources: []
-status: draft
+status: in-progress
 tags:
 - ingestion
 updated: '2026-12-30'
