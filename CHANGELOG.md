@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.8.0 — 2026-12-30
+
+### Added
+
+- **Link a feature to the ticket, page or thread it came from.** `meridian new
+  --source <url>` and `meridian enrich --source <url>` record a typed `links`
+  entry in spec frontmatter (kind, canonical URL, external id, `fetched_at`,
+  source file) and ingest the content into the feature's research corpus, so
+  `/spec`, `/breakdown` and `/tasks` work from the original Jira ticket,
+  Confluence page, Slack thread or Google Sheet rather than a paraphrase.
+  `jira:KEY-123` works as shorthand. An unrecognised URL is not an error: it
+  records as `kind: web` and uses the existing anonymous fetch.
+
+  Meridian holds no credentials. The agent fetches through an MCP connector it
+  already has and hands the CLI markdown via `--source-file` — the split
+  ADR-006 set for screenshots, extended to authenticated documents. A
+  connector kind with no content refuses and names the MCP tool it needs,
+  rather than half-writing a link whose text was never ingested.
+
+- **`meridian report-back` — tell the source what was built.** Composes an
+  update from the feature's spec state and the commits since the link was
+  captured, writes it to a file and prints it. It sends nothing. The
+  `/report-back` skill shows the draft, waits for an explicit yes, posts it
+  through the connector that fetched the source, and records it with
+  `--record --posted-at <iso>`. Jira only for now; Slack, Confluence and
+  Sheets links refuse before drafting.
+
+  It refuses rather than guesses: no link, several links without `--link`, a
+  Jira link with no issue key, or a link already reported on without
+  `--force`. The posted fields are left out of frontmatter while unset, so a
+  later `enrich --source <same url> --refresh` cannot overwrite a recorded
+  `posted_at` and quietly disarm the duplicate guard.
+
+- **Links and reports are visible.** `status --json`, the status table and the
+  HTML report show each feature's links; a `↩` marker shows which features
+  have reported back. Report anchors are scheme-allowlisted, because a
+  frontmatter URL is typed text.
+
+### Fixed
+
+- **`meridian init` honours `MERIDIAN_HOME`.** It wrote
+  `lancedb_path = "~/.meridian/lancedb"` into every new `.meridian.toml`, and
+  an explicit value beats the `MERIDIAN_HOME` default, so a project set up in
+  a sandbox still read and wrote the real shared index. The key is now written
+  commented out. Existing configs are unaffected while `MERIDIAN_HOME` is
+  unset.
+
+- **Atlassian tool names.** The Atlassian MCP server renamed its tools; the
+  skills and the CLI's missing-connector errors now name
+  `mcp__claude_ai_Atlassian_MCP__getJiraIssue`, `…__getConfluenceContent` and
+  `…__addOrEditJiraIssueComment`.
+
+### Docs
+
+- ADR-007: skills install globally and consumer repos track nothing. The
+  release flow no longer opens per-repo skill PRs; `meridian install` covers
+  every project on the machine.
+- The README's config example drops `status_timeout`, left over from the
+  Databricks integration removed in 0.3.0.
+
 ## 0.7.0 — 2026-09-21
 
 ### Added
