@@ -37,7 +37,7 @@ missing offline, #8 docling fails on a file, #9 re-extract, #10 reader recorded,
 - [x] 10. Implement `convert_to_markdown(path)` with a `functools.cache` converter, pipeline constants (`do_table_structure=True`, `do_ocr=True`, `force_full_page_ocr=False`, `OcrMacOptions` on macOS), `HF_HUB_OFFLINE=1` when models are ready, image placeholders dropped, and the `DoclingUnavailable` / `DoclingConversionError` exceptions.
        Pre: task 9 complete
        AC: #1, #2, #3, #7, #8
-- [ ] 11. Timing run: docling on a 30-page text PDF and a 10-page scanned PDF, `force_full_page_ocr` False/True and default OCR vs `ocrmac`; record seconds per page and table survival in the spec, and change the constants only if the run contradicts the accepted defaults.
+- [x] 11. Timing run: docling on a 30-page text PDF and a 10-page scanned PDF, `force_full_page_ocr` False/True and default OCR vs `ocrmac`; record seconds per page and table survival in the spec, and change the constants only if the run contradicts the accepted defaults.
        Pre: task 10 complete
        AC: #2
 - [ ] 12. Wire docling into `extract_source()`: PDF via docling with the `pypdf` fallback on `DoclingUnavailable` and `DoclingConversionError` and the one-line notices; the empty-text notice when `pypdf` finds no text layer.
