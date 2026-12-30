@@ -40,7 +40,7 @@ missing offline, #8 docling fails on a file, #9 re-extract, #10 reader recorded,
 - [x] 11. Timing run: docling on a 30-page text PDF and a 10-page scanned PDF, `force_full_page_ocr` False/True and default OCR vs `ocrmac`; record seconds per page and table survival in the spec, and change the constants only if the run contradicts the accepted defaults.
        Pre: task 10 complete
        AC: #2
-- [ ] 12. Wire docling into `extract_source()`: PDF via docling with the `pypdf` fallback on `DoclingUnavailable` and `DoclingConversionError` and the one-line notices; the empty-text notice when `pypdf` finds no text layer.
+- [x] 12. Wire docling into `extract_source()`: PDF via docling with the `pypdf` fallback on `DoclingUnavailable` and `DoclingConversionError` and the one-line notices; the empty-text notice when `pypdf` finds no text layer.
        Pre: tasks 4 and 10 complete
        AC: #1, #2, #5, #7, #8
 - [ ] 13. Route `.docx`/`.pptx` to docling only, refusing with the `meridian[docs]` install hint when it is absent or fails; add both to `INGESTIBLE_SUFFIXES` and update the `expand_sources()` message.

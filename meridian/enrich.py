@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from meridian import doc_reader
 from meridian.config import MeridianConfig
 
 if TYPE_CHECKING:
@@ -229,13 +230,48 @@ def _pypdf_label() -> str:
         return "pypdf unknown"
 
 
+_DOCS_INSTALL = "uv tool install 'meridian[docs]'"
+
+
+def _one_line(text: str, limit: int = 160) -> str:
+    """Collapse an error message to one short line for a user-facing notice."""
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
+
+
+def _extract_pdf_source(path: Path) -> Extraction:
+    """docling when it can, else pypdf with a one-line notice saying why (FEAT-031)."""
+    st = doc_reader.status()
+    if st.installed:
+        try:
+            markdown = doc_reader.convert_to_markdown(path)
+        except doc_reader.DoclingUnavailable as exc:
+            reason = _one_line(str(exc.__cause__ or exc))
+            notice = f"docling could not load its models ({reason}) — read {path.name} with pypdf; run meridian guide"
+        except doc_reader.DoclingConversionError as exc:
+            cause = exc.__cause__ or exc
+            notice = f"docling failed on {path.name}: {type(cause).__name__}: {_one_line(str(cause))} — read with pypdf"
+        else:
+            return Extraction(text=markdown, reader=f"docling {st.version}", markdown=True)
+    else:
+        notice = f"docling would read {path.name} better (tables, scanned pages) — install: {_DOCS_INSTALL}"
+    text = _extract_pdf(path)
+    if not text.strip() and not st.installed:
+        notice = f"{path.name} has no text layer (scanned?) — install meridian[docs] to OCR it"
+    return Extraction(text=text, reader=_pypdf_label(), notice=notice)
+
+
 def extract_text(source: str) -> str:
     """The extracted text of *source*; see :func:`extract_source` for the reader."""
     return extract_source(source).text
 
 
 def extract_source(source: str) -> Extraction:
-    """Read *source* — a URL, PDF or text file — and say which reader did it."""
+    """Read *source* — a URL, PDF or text file — and say which reader did it.
+
+    PDFs go to docling when the `docs` extra is installed, else to pypdf; every
+    fallback carries a one-line `notice` for the user.
+    """
     if _is_url(source):
         return Extraction(text=_extract_url(source), reader="url")
     path = Path(source).expanduser()
@@ -243,7 +279,7 @@ def extract_source(source: str) -> Extraction:
         raise FileNotFoundError(f"Source not found: {path}")
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        return Extraction(text=_extract_pdf(path), reader=_pypdf_label())
+        return _extract_pdf_source(path)
     if suffix in IMAGE_SUFFIXES:
         # FEAT-006: without this guard the fallback below read image bytes as
         # text and embedded the garbage. Screenshots go through
