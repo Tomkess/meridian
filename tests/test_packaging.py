@@ -71,15 +71,19 @@ class TestDependencyGroups:
         assert "rerank" in extras
 
     def test_docs_is_a_real_extra(self, pyproject: dict) -> None:
-        """FEAT-031: `meridian[docs]` installs docling, and ocrmac only on macOS."""
+        """FEAT-031: `meridian[docs]` installs docling, ocrmac on macOS and onnxruntime elsewhere."""
         extras = pyproject["project"].get("optional-dependencies", {})
         assert "docs" in extras
         reqs = {Requirement(spec).name: Requirement(spec) for spec in extras["docs"]}
-        assert {"docling", "ocrmac"} <= set(reqs)
+        assert {"docling", "ocrmac", "onnxruntime"} <= set(reqs)
         ocrmac = reqs["ocrmac"].marker
         assert ocrmac is not None, "ocrmac is macOS-only (Apple Vision) and needs a platform marker"
         assert ocrmac.evaluate({"sys_platform": "darwin"})
         assert not ocrmac.evaluate({"sys_platform": "linux"})
+        onnx = reqs["onnxruntime"].marker
+        assert onnx is not None, "onnxruntime is for RapidOCR off macOS and needs a platform marker"
+        assert onnx.evaluate({"sys_platform": "linux"})
+        assert not onnx.evaluate({"sys_platform": "darwin"})
 
     def test_document_stack_stays_out_of_the_core_install(self, pyproject: dict) -> None:
         """docling pulls torch and model downloads; a plain install must not."""

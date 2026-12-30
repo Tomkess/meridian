@@ -35,6 +35,9 @@ rerank = ["sentence-transformers>=2.7"]
 docs = [
     "docling>=2.159,<3",
     "ocrmac>=1.0; sys_platform == 'darwin'",
+    # Off macOS, docling's OCR is RapidOCR; without onnxruntime it falls back to
+    # RapidOCR's torch backend, which cannot load its checkpoint under torch 2.16.
+    "onnxruntime>=1.20; sys_platform != 'darwin'",
 ]
 
 [dependency-groups]

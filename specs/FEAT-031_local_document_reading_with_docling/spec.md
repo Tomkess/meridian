@@ -191,6 +191,8 @@ Model load, once per process: 18.9 s cold, under 1.5 s warm.
   RapidOCR on its torch backend when `onnxruntime` is absent, and that backend cannot load
   its checkpoint under torch 2.16 (`Cannot use weights_only=True with a checkpoint that is
   not in the zipfile format`). Text-layer PDFs are unaffected because they need no OCR.
-  The `docs` extra does not install `onnxruntime`; tracked as a follow-up, not changed here.
+  Fixed the same day: the `docs` extra now installs `onnxruntime` off macOS. Checked on the
+  Mac with RapidOCR on onnxruntime selected by hand: the scan read in 2.8 s/page with every
+  table row kept (33/33).
 - docling reports a table split across a page break as two tables (16 found for 10
   written); every row survives, so retrieval is unaffected.
