@@ -124,3 +124,78 @@ class TestExtractSource:
     def test_extraction_is_frozen(self):
         with pytest.raises(dataclasses.FrozenInstanceError):
             Extraction(text="x", reader="text").text = "y"  # type: ignore[misc]
+
+
+# ── doc_reader.status() / reader_label() ─────────────────────────────────── #
+
+
+class TestDocReaderStatus:
+    """FEAT-031 task 8: docling detection without importing docling."""
+
+    @staticmethod
+    def _fake_docling(monkeypatch: pytest.MonkeyPatch, version: str | None, importable: bool = True) -> None:
+        import importlib.metadata
+        import importlib.util
+
+        import meridian.doc_reader as dr
+
+        real_find_spec = importlib.util.find_spec
+
+        def find_spec(name: str, *args: object, **kwargs: object) -> object:
+            if name == "docling":
+                return object() if importable else None
+            return real_find_spec(name, *args, **kwargs)  # type: ignore[arg-type]
+
+        def fake_version(name: str) -> str:
+            if name == "docling" and version is not None:
+                return version
+            raise importlib.metadata.PackageNotFoundError(name)
+
+        monkeypatch.setattr(dr.importlib.util, "find_spec", find_spec)
+        monkeypatch.setattr(dr.importlib.metadata, "version", fake_version)
+
+    def test_absent(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import meridian.doc_reader as dr
+
+        self._fake_docling(monkeypatch, None, importable=False)
+        assert dr.status() == dr.DocReaderStatus(installed=False, version=None)
+        assert dr.reader_label() is None
+
+    def test_installed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import meridian.doc_reader as dr
+
+        self._fake_docling(monkeypatch, "2.159.2")
+        st = dr.status()
+        assert (st.installed, st.version) == (True, "2.159.2")
+        assert dr.reader_label() == "docling 2.159.2"
+
+    def test_label_is_a_valid_stamp(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import meridian.doc_reader as dr
+
+        self._fake_docling(monkeypatch, "2.159.2")
+        label = dr.reader_label()
+        assert label is not None
+        assert split_reader_stamp(stamp_reader("body\n", label)) == (label, "body\n")
+
+    def test_importable_without_metadata_counts_as_absent(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import meridian.doc_reader as dr
+
+        self._fake_docling(monkeypatch, None, importable=True)
+        assert dr.status().installed is False
+        assert dr.reader_label() is None
+
+    def test_status_never_imports_docling(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import sys
+
+        import meridian.doc_reader as dr
+
+        monkeypatch.delitem(sys.modules, "docling", raising=False)
+        dr.status()
+        dr.reader_label()
+        assert "docling" not in sys.modules
+
+    def test_status_is_frozen(self) -> None:
+        import meridian.doc_reader as dr
+
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            dr.status().installed = True  # type: ignore[misc]

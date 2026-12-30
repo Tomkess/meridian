@@ -28,7 +28,7 @@ missing offline, #8 docling fails on a file, #9 re-extract, #10 reader recorded,
 - [x] 7. Extend `tests/test_packaging.py` and `tests/test_dependency_bounds.py`: `docs` extra exists, docling has the `<3` upper bound; confirm `uv sync` without the extra is unchanged.
        Pre: task 6 complete
        AC: #11
-- [ ] 8. Create `meridian/doc_reader.py` with `DocReaderStatus`, `status()` and `reader_label()` using `importlib.util.find_spec` and `importlib.metadata` only (never imports docling).
+- [x] 8. Create `meridian/doc_reader.py` with `DocReaderStatus`, `status()` and `reader_label()` using `importlib.util.find_spec` and `importlib.metadata` only (never imports docling).
        Pre: task 6 complete
        AC: #6
 - [ ] 9. Pin `DOCLING_MODEL_REPOS` from docling's model-download utility and implement `models_ready` with `huggingface_hub.snapshot_download(..., local_files_only=True)`; set `ocr_engine` to `ocrmac` when it imports on macOS.
