@@ -22,7 +22,7 @@ missing offline, #8 docling fails on a file, #9 re-extract, #10 reader recorded,
 - [x] 5. Write the hash-stability guard (legacy unstamped `.txt`, `.link.md`, `.notes.md`: zero `embed` calls after upgrade and after stamping) and the enrich/rebuild agreement test; run the full suite.
        Pre: task 4 complete
        AC: #9, #11
-- [ ] 6. Add the `docs` extra to `pyproject.toml` (`docling>=2.159,<3`, `ocrmac>=1.0; sys_platform == 'darwin'`), mypy `ignore_missing_imports` overrides for `docling.*` and `ocrmac.*`, and regenerate `uv.lock`.
+- [x] 6. Add the `docs` extra to `pyproject.toml` (`docling>=2.159,<3`, `ocrmac>=1.0; sys_platform == 'darwin'`), mypy `ignore_missing_imports` overrides for `docling.*` and `ocrmac.*`, and regenerate `uv.lock`.
        Pre: none
        AC: #5, #6
 - [ ] 7. Extend `tests/test_packaging.py` and `tests/test_dependency_bounds.py`: `docs` extra exists, docling has the `<3` upper bound; confirm `uv sync` without the extra is unchanged.
