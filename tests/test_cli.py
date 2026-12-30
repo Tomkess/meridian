@@ -536,6 +536,17 @@ class TestInit:
             "config must not advertise a vendor section that does nothing."
         )
 
+    def test_index_follows_meridian_home(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        # A hardcoded lancedb_path in the generated config overrode the
+        # MERIDIAN_HOME default, so a sandboxed project wrote the real index.
+        home = tmp_path / "home"
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        run(["init", "--path", str(proj)], proj, env_extra={"MERIDIAN_HOME": str(home)})
+        from meridian.config import load_config
+        monkeypatch.setenv("MERIDIAN_HOME", str(home))
+        assert load_config(proj).lancedb_path == home / "lancedb"
+
     def test_prints_next_steps(self, tmp_path: Path) -> None:
         r = run(["init", "--path", str(tmp_path)], tmp_path)
         assert "Next steps" in r.stdout
