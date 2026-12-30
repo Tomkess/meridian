@@ -16,7 +16,7 @@ missing offline, #8 docling fails on a file, #9 re-extract, #10 reader recorded,
 - [x] 3. Add the frozen `Extraction` dataclass (`text`, `reader`, `markdown`, `notice`) and `extract_source()` routing to today's extractors; keep `extract_text()` as a wrapper returning `.text`.
        Pre: task 1 complete
        AC: #5
-- [ ] 4. Add `chunks_for_extracted()` (strip stamp, then `chunk_text()`), make `save_source()` write stamped text for non-`.txt` local sources, and route `enrich_feature()`, its cached-URL branch and `_chunks_for_source()` through it. No behaviour change.
+- [x] 4. Add `chunks_for_extracted()` (strip stamp, then `chunk_text()`), make `save_source()` write stamped text for non-`.txt` local sources, and route `enrich_feature()`, its cached-URL branch and `_chunks_for_source()` through it. No behaviour change.
        Pre: task 3 complete
        AC: #10
 - [ ] 5. Write the hash-stability guard (legacy unstamped `.txt`, `.link.md`, `.notes.md`: zero `embed` calls after upgrade and after stamping) and the enrich/rebuild agreement test; run the full suite.

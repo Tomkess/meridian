@@ -288,9 +288,14 @@ def _looks_like_text(raw: bytes, sample: int = 4096) -> bool:
 # produced it, so a re-extract can tell which cached texts are stale. It lives in
 # the same file as the text — one write, nothing to desynchronise — and is
 # stripped before chunking, so stamping never changes a chunk hash.
-_READER_STAMP_RE = re.compile(
-    r"\A<!-- meridian-reader: (?P<reader>[a-z]+ [0-9A-Za-z.+-]+) -->\n"
-)
+_READER_LABEL = r"[a-z]+ [0-9A-Za-z.+-]+"
+_READER_STAMP_RE = re.compile(rf"\A<!-- meridian-reader: (?P<reader>{_READER_LABEL}) -->\n")
+_READER_LABEL_RE = re.compile(_READER_LABEL)
+
+
+def _is_stampable_reader(reader: str) -> bool:
+    """True for a versioned label such as ``"pypdf 6.12.1"``; ``"text"`` and ``"url"`` are not."""
+    return _READER_LABEL_RE.fullmatch(reader) is not None
 
 
 def stamp_reader(text: str, reader: str) -> str:
@@ -317,6 +322,18 @@ def split_reader_stamp(raw: str) -> tuple[str | None, str]:
     if match is None:
         return None, raw
     return match.group("reader"), raw[match.end():]
+
+
+def chunks_for_extracted(raw: str) -> list[str]:
+    """Chunk cached extracted text the way every ingest path must (FEAT-031).
+
+    The stamp is stripped first, so a stamped ``<stem>.txt`` hashes exactly like
+    the unstamped text it replaced. Both :func:`enrich_feature` and
+    :func:`reindex_all` come through here, so the enrich path and the rebuild
+    path cannot produce different chunks for the same source.
+    """
+    _, body = split_reader_stamp(raw)
+    return chunk_text(body)
 
 
 # ─── Chunking ─────────────────────────────────────────────────────────────── #
@@ -830,8 +847,13 @@ def _source_filename(source: str) -> str:
     return Path(source).expanduser().name
 
 
-def save_source(feat_dir: Path, source: str, text: str) -> str:
-    """Copy/save the source into feat_dir/sources/. Returns the filename stored."""
+def save_source(feat_dir: Path, source: str, text: str, reader: str | None = None) -> str:
+    """Copy/save the source into feat_dir/sources/. Returns the filename stored.
+
+    For a local non-``.txt`` source the extracted ``<stem>.txt`` companion is
+    stamped with *reader* when it is a versioned label (FEAT-031), so a later
+    re-extract knows which reader produced it.
+    """
     sources_dir = feat_dir / "sources"
     sources_dir.mkdir(exist_ok=True)
 
@@ -846,6 +868,8 @@ def save_source(feat_dir: Path, source: str, text: str) -> str:
         shutil.copy2(src, dest)
     # Always save extracted plain-text alongside non-txt files
     if src.suffix.lower() != ".txt":
+        if reader is not None and _is_stampable_reader(reader):
+            text = stamp_reader(text, reader)
         (sources_dir / (src.stem + ".txt")).write_text(text)
     return src.name
 
@@ -1169,19 +1193,20 @@ def enrich_feature(
             return {
                 "feat_id": feat_id_norm,
                 "source": cached.name,
-                "chunks": len(chunk_text(cached.read_text(errors="replace"))),
+                "chunks": len(chunks_for_extracted(cached.read_text(errors="replace"))),
                 "embedded": 0,
                 "reused": 0,
                 "skipped": True,
                 "reason": "already fetched — pass --refresh to re-fetch",
             }
-    text = extract_text(source)
+    extraction = extract_source(source)
+    text = extraction.text
 
     # 2. Save source file
-    filename = save_source(feat_dir, source, text)
+    filename = save_source(feat_dir, source, text, reader=extraction.reader)
 
     # 3. Chunk + hash
-    chunks = chunk_text(text)
+    chunks = chunks_for_extracted(text)
     hashes = [hash_chunk(c) for c in chunks]
 
     # 4. Nothing to do when the store already holds exactly these chunks.
@@ -1485,7 +1510,7 @@ def _chunks_for_source(feat_id: str, src_file: Path) -> list[str]:
         # Re-embed the stored reading; never call a describer again, so the
         # chunk count and the sidecar bytes stay stable across rebuilds.
         return notes_chunks(text, _sidecar_image_ref(src_file), feat_id)
-    return chunk_text(text)
+    return chunks_for_extracted(text)
 
 
 def reindex_all(cfg: MeridianConfig) -> dict:
