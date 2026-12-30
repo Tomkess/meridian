@@ -25,7 +25,7 @@ missing offline, #8 docling fails on a file, #9 re-extract, #10 reader recorded,
 - [x] 6. Add the `docs` extra to `pyproject.toml` (`docling>=2.159,<3`, `ocrmac>=1.0; sys_platform == 'darwin'`), mypy `ignore_missing_imports` overrides for `docling.*` and `ocrmac.*`, and regenerate `uv.lock`.
        Pre: none
        AC: #5, #6
-- [ ] 7. Extend `tests/test_packaging.py` and `tests/test_dependency_bounds.py`: `docs` extra exists, docling has the `<3` upper bound; confirm `uv sync` without the extra is unchanged.
+- [x] 7. Extend `tests/test_packaging.py` and `tests/test_dependency_bounds.py`: `docs` extra exists, docling has the `<3` upper bound; confirm `uv sync` without the extra is unchanged.
        Pre: task 6 complete
        AC: #11
 - [ ] 8. Create `meridian/doc_reader.py` with `DocReaderStatus`, `status()` and `reader_label()` using `importlib.util.find_spec` and `importlib.metadata` only (never imports docling).
