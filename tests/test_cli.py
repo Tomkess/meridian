@@ -968,3 +968,334 @@ class TestReportCommand:
     def test_report_is_listed_in_help(self, proj: Path):
         r = run(["--help"], proj)
         assert "report" in r.stdout
+
+
+# ── FEAT-029: typed external links ───────────────────────────────────────── #
+
+JIRA_URL = "https://gooddata.atlassian.net/browse/AIS-55"
+CONFLUENCE_URL = "https://gooddata.atlassian.net/wiki/spaces/ENG/pages/123456/Design"
+SLACK_URL = "https://gooddata.slack.com/archives/C05ABCD/p1727100000123456"
+SHEET_URL = "https://docs.google.com/spreadsheets/d/1AbC_dEf/edit#gid=42"
+
+
+def _fetched(tmp_path: Path, body: str = "ticket detail ") -> Path:
+    """A scratch file standing in for what an agent fetched via MCP."""
+    path = tmp_path / "fetched.md"
+    path.write_text(body * 60)
+    return path
+
+
+class TestTypedLinkIngest:
+    """`--source` records a typed link; the agent supplies the content."""
+
+    def _runner(self):
+        from typer.testing import CliRunner
+
+        return CliRunner()
+
+    def _invoke(self, monkeypatch, proj: Path, args: list[str]):
+        from meridian.cli import app
+
+        monkeypatch.chdir(proj)
+        monkeypatch.setattr("meridian.enrich.embed", lambda *a, **k: [0.1, 0.2, 0.3, 0.4])
+        return self._runner().invoke(app, args)
+
+    def _links(self, project: Path) -> list[dict]:
+        import frontmatter
+
+        return list(frontmatter.load(str(_first_spec(project))).metadata.get("links") or [])
+
+    def test_enrich_records_jira_link(self, monkeypatch, proj_with_idea, tmp_path):
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["enrich", "feat-001", "--source", JIRA_URL,
+             "--source-file", str(_fetched(tmp_path))],
+        )
+        assert result.exit_code == 0, result.output
+
+        row = self._links(proj_with_idea)[0]
+        assert row["kind"] == "jira"
+        assert row["url"] == JIRA_URL
+        assert row["external_id"] == "AIS-55"
+        assert row["fetched_at"]
+        assert row["source_file"] == "sources/jira-ais-55.link.md"
+        assert (_sources_dir(proj_with_idea) / "jira-ais-55.link.md").exists()
+
+    def test_jira_shorthand_works(self, monkeypatch, proj_with_idea, tmp_path):
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["enrich", "feat-001", "--source", "jira:AIS-55",
+             "--source-file", str(_fetched(tmp_path))],
+        )
+        assert result.exit_code == 0, result.output
+        assert self._links(proj_with_idea)[0]["external_id"] == "AIS-55"
+
+    @pytest.mark.parametrize(
+        ("url", "kind"),
+        [(CONFLUENCE_URL, "confluence"), (SLACK_URL, "slack"), (SHEET_URL, "sheet")],
+    )
+    def test_each_connector_kind(self, monkeypatch, proj_with_idea, tmp_path, url, kind):
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["enrich", "feat-001", "--source", url,
+             "--source-file", str(_fetched(tmp_path))],
+        )
+        assert result.exit_code == 0, result.output
+
+        row = self._links(proj_with_idea)[0]
+        assert row["kind"] == kind
+        assert row["source_file"].startswith(f"sources/{kind}-")
+
+    def test_missing_source_file_refuses_and_writes_nothing(
+        self, monkeypatch, proj_with_idea
+    ):
+        """AC6: no agent content → exit 1, naming the connector, spec untouched."""
+        result = self._invoke(
+            monkeypatch, proj_with_idea, ["enrich", "feat-001", "--source", JIRA_URL]
+        )
+        assert result.exit_code == 1
+        assert "getJiraIssue" in result.output
+        assert self._links(proj_with_idea) == []
+        assert _sources_files(proj_with_idea) == []
+
+    def test_unknown_kind_names_supported_ones(self, monkeypatch, proj_with_idea, tmp_path):
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["enrich", "feat-001", "--source", "notion:abc",
+             "--source-file", str(_fetched(tmp_path))],
+        )
+        assert result.exit_code == 1
+        assert "jira" in result.output
+
+    def test_source_file_without_source_is_rejected(
+        self, monkeypatch, proj_with_idea, tmp_path
+    ):
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["enrich", "feat-001", "--source-file", str(_fetched(tmp_path))],
+        )
+        assert result.exit_code == 1
+        assert "--source-file needs --source" in result.output
+
+    def test_source_with_a_path_argument_is_rejected(
+        self, monkeypatch, proj_with_idea, tmp_path
+    ):
+        paper = tmp_path / "paper.txt"
+        paper.write_text("some text " * 40)
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["enrich", "feat-001", str(paper), "--source", JIRA_URL],
+        )
+        assert result.exit_code == 1
+        assert "pass it alone" in result.output
+
+    def test_re_ingest_reports_unchanged(self, monkeypatch, proj_with_idea, tmp_path):
+        args = ["enrich", "feat-001", "--source", JIRA_URL,
+                "--source-file", str(_fetched(tmp_path))]
+        assert self._invoke(monkeypatch, proj_with_idea, args).exit_code == 0
+        second = self._invoke(monkeypatch, proj_with_idea, args)
+
+        assert second.exit_code == 0, second.output
+        assert "unchanged" in second.output
+        assert len(self._links(proj_with_idea)) == 1
+
+    def test_new_captures_idea_and_link_together(self, monkeypatch, proj, tmp_path):
+        result = self._invoke(
+            monkeypatch, proj,
+            ["new", "orchestrate multi-workspace queries", "--source", JIRA_URL,
+             "--source-file", str(_fetched(tmp_path))],
+        )
+        assert result.exit_code == 0, result.output
+
+        row = self._links(proj)[0]
+        assert row["kind"] == "jira"
+        assert row["external_id"] == "AIS-55"
+        assert (_sources_dir(proj) / "jira-ais-55.link.md").exists()
+
+    def test_new_keeps_the_spec_when_the_link_fails(self, monkeypatch, proj):
+        """A connector problem costs the link, never the capture."""
+        result = self._invoke(
+            monkeypatch, proj, ["new", "some idea", "--source", JIRA_URL]
+        )
+        assert result.exit_code == 1
+        assert _first_spec(proj).exists()          # the idea survived
+        assert self._links(proj) == []
+
+
+# ── FEAT-030: report-back ────────────────────────────────────────────────── #
+
+
+class TestReportBack:
+    """Compose is read-only; record is the only writer. Neither ever posts."""
+
+    def _runner(self):
+        from typer.testing import CliRunner
+
+        return CliRunner()
+
+    def _invoke(self, monkeypatch, proj: Path, args: list[str]):
+        from meridian.cli import app
+
+        monkeypatch.chdir(proj)
+        monkeypatch.setattr("meridian.enrich.embed", lambda *a, **k: [0.1, 0.2, 0.3, 0.4])
+        return self._runner().invoke(app, args)
+
+    def _link_the_feature(self, monkeypatch, proj: Path, tmp_path: Path, url=JIRA_URL):
+        fetched = tmp_path / "fetched.md"
+        fetched.write_text("ticket detail " * 60)
+        r = self._invoke(
+            monkeypatch, proj,
+            ["enrich", "feat-001", "--source", url, "--source-file", str(fetched)],
+        )
+        assert r.exit_code == 0, r.output
+        return proj
+
+    def _links(self, project: Path) -> list[dict]:
+        import frontmatter
+
+        return list(frontmatter.load(str(_first_spec(project))).metadata.get("links") or [])
+
+    def test_compose_writes_a_draft_and_never_touches_the_spec(
+        self, monkeypatch, proj_with_idea, tmp_path
+    ):
+        self._link_the_feature(monkeypatch, proj_with_idea, tmp_path)
+        before = _first_spec(proj_with_idea).read_bytes()
+
+        result = self._invoke(monkeypatch, proj_with_idea, ["report-back", "feat-001"])
+
+        assert result.exit_code == 0, result.output
+        assert "Not posted." in result.output
+        assert _first_spec(proj_with_idea).read_bytes() == before  # AC1
+
+    def test_compose_is_rerunnable(self, monkeypatch, proj_with_idea, tmp_path):
+        self._link_the_feature(monkeypatch, proj_with_idea, tmp_path)
+        first = self._invoke(monkeypatch, proj_with_idea, ["report-back", "feat-001"])
+        second = self._invoke(monkeypatch, proj_with_idea, ["report-back", "feat-001"])
+
+        assert first.exit_code == 0 and second.exit_code == 0
+        assert self._links(proj_with_idea)[0].get("posted_at") is None
+
+    def test_draft_file_holds_the_posted_markdown(
+        self, monkeypatch, proj_with_idea, tmp_path
+    ):
+        self._link_the_feature(monkeypatch, proj_with_idea, tmp_path)
+        out = tmp_path / "draft.md"
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["report-back", "feat-001", "--out", str(out)],
+        )
+        assert result.exit_code == 0, result.output
+        text = out.read_text()
+        assert "FEAT-001" in text
+        assert "Posted from Meridian" in text
+
+    def test_record_writes_posted_at_and_files_the_report(
+        self, monkeypatch, proj_with_idea, tmp_path
+    ):
+        self._link_the_feature(monkeypatch, proj_with_idea, tmp_path)
+        out = tmp_path / "draft.md"
+        self._invoke(
+            monkeypatch, proj_with_idea, ["report-back", "feat-001", "--out", str(out)]
+        )
+
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["report-back", "feat-001", "--record", "--posted-at", "2026-09-30",
+             "--draft", str(out), "--comment-url", "https://x/c/1"],
+        )
+
+        assert result.exit_code == 0, result.output
+        row = self._links(proj_with_idea)[0]
+        assert row["posted_at"] == "2026-09-30"
+        assert row["posted_comment_url"] == "https://x/c/1"
+        filed = _first_spec(proj_with_idea).parent / row["posted_report"]
+        assert filed.exists()
+
+    def test_second_compose_after_record_refuses_naming_the_date(
+        self, monkeypatch, proj_with_idea, tmp_path
+    ):
+        self._link_the_feature(monkeypatch, proj_with_idea, tmp_path)
+        self._invoke(
+            monkeypatch, proj_with_idea,
+            ["report-back", "feat-001", "--record", "--posted-at", "2026-09-30"],
+        )
+
+        result = self._invoke(monkeypatch, proj_with_idea, ["report-back", "feat-001"])
+
+        assert result.exit_code == 1
+        assert "2026-09-30" in result.output
+        assert "--force" in result.output
+
+    def test_force_composes_again_after_a_recorded_post(
+        self, monkeypatch, proj_with_idea, tmp_path
+    ):
+        self._link_the_feature(monkeypatch, proj_with_idea, tmp_path)
+        self._invoke(
+            monkeypatch, proj_with_idea,
+            ["report-back", "feat-001", "--record", "--posted-at", "2026-09-30"],
+        )
+        result = self._invoke(
+            monkeypatch, proj_with_idea, ["report-back", "feat-001", "--force"]
+        )
+        assert result.exit_code == 0, result.output
+
+    def test_record_without_posted_at_refuses(self, monkeypatch, proj_with_idea, tmp_path):
+        self._link_the_feature(monkeypatch, proj_with_idea, tmp_path)
+        result = self._invoke(
+            monkeypatch, proj_with_idea, ["report-back", "feat-001", "--record"]
+        )
+        assert result.exit_code == 1
+        assert "--posted-at" in result.output
+        assert self._links(proj_with_idea)[0].get("posted_at") is None
+
+    def test_posted_at_without_record_refuses(self, monkeypatch, proj_with_idea, tmp_path):
+        self._link_the_feature(monkeypatch, proj_with_idea, tmp_path)
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["report-back", "feat-001", "--posted-at", "2026-09-30"],
+        )
+        assert result.exit_code == 1
+        assert "--record" in result.output
+
+    def test_feature_with_no_links_refuses(self, monkeypatch, proj_with_idea):
+        result = self._invoke(monkeypatch, proj_with_idea, ["report-back", "feat-001"])
+        assert result.exit_code == 1
+        assert "nothing to report back to" in result.output
+
+    def test_confluence_link_refuses_without_writing_a_draft(
+        self, monkeypatch, proj_with_idea, tmp_path
+    ):
+        self._link_the_feature(monkeypatch, proj_with_idea, tmp_path, url=CONFLUENCE_URL)
+        out = tmp_path / "should-not-exist.md"
+
+        result = self._invoke(
+            monkeypatch, proj_with_idea,
+            ["report-back", "feat-001", "--out", str(out)],
+        )
+
+        assert result.exit_code == 1
+        assert "not supported yet" in result.output
+        assert not out.exists()
+
+    def test_json_emits_the_documented_shape(
+        self, monkeypatch, proj_with_idea, tmp_path
+    ):
+        import json
+
+        self._link_the_feature(monkeypatch, proj_with_idea, tmp_path)
+        result = self._invoke(
+            monkeypatch, proj_with_idea, ["report-back", "feat-001", "--json"]
+        )
+        assert result.exit_code == 0, result.output
+
+        payload = json.loads(result.output)
+        assert payload["feat_id"] == "FEAT-001"
+        assert payload["link"]["external_id"] == "AIS-55"
+        assert payload["link"]["tool"] == (
+            "mcp__claude_ai_Atlassian_MCP__addOrEditJiraIssueComment"
+        )
+        assert Path(payload["draft_path"]).exists()
+
+    def test_report_back_is_listed_in_help(self, proj: Path):
+        r = run(["--help"], proj)
+        assert "report-back" in r.stdout

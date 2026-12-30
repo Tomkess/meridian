@@ -24,6 +24,55 @@ Never enrich a file from `summaries/` — that directory holds Meridian's own sy
 command refuses it. Indexing a brief makes the next `/research` cite the model's own prior
 conclusion as evidence.
 
+## Authenticated sources (Jira, Confluence, Slack, Google Sheets)
+
+A Jira ticket, Confluence page, Slack thread or Google Sheet sits behind auth the CLI does not
+have — an anonymous fetch returns a login page, not content. **You** fetch it, through the MCP
+connector you already hold, and hand the markdown to the CLI:
+
+| Kind | URL shape | MCP tool to call | Normalise to |
+|---|---|---|---|
+| `jira` | `…atlassian.net/browse/KEY-123`, or the `jira:KEY-123` shorthand | `mcp__claude_ai_Atlassian_MCP__getJiraIssue` | summary, description, status, assignee, comments; ADF → markdown, tables as pipe tables |
+| `confluence` | `…atlassian.net/wiki/spaces/…/pages/<id>/…` | `mcp__claude_ai_Atlassian_MCP__getConfluenceContent` | storage format → markdown; macros flattened to their text |
+| `slack` | `…slack.com/archives/<C…>/p<ts>` | `mcp__claude_ai_Slack__slack_read_thread` | one `**user** (ts): text` line per message, in order |
+| `sheet` | `docs.google.com/spreadsheets/d/<id>` | `mcp__claude_ai_Google_Drive__read_file_content` | first tab as a markdown table — see the bound below |
+
+Steps:
+
+1. Call the matching tool and read the result.
+2. Write the normalised markdown to a **scratch path** — never into `sources/`, which the CLI
+   owns, exactly as the screenshot rule below says.
+3. Ingest it:
+   ```
+   meridian enrich <feat-id> --source <url-or-shorthand> --source-file <scratch-path> \
+     --fetched-by "<your model name> (agent)"
+   ```
+
+The CLI records a typed `links` entry in the spec's frontmatter (kind, canonical URL, external
+id, `fetched_at`, and the `sources/` file) alongside the ordinary `sources` entry, so the origin
+ticket stays clickable instead of surviving only as a filename.
+
+**Google Sheets bound.** `sheet` means *the first tab, capped at 500 rows × 40 columns*. If you
+truncate, append a note naming what was omitted. A specific tab is addressed by including
+`#gid=<n>` in the URL — two tabs of one sheet are two distinct links with two distinct files.
+
+**Re-running is cheap.** A link already in `sources/` is not re-fetched and nothing re-embeds;
+pass `--refresh` when the ticket has genuinely changed, and only the chunks that moved are
+re-embedded.
+
+**If the connector is missing.** An MCP tool you do not hold simply is not in your tool list.
+Say which connector is missing, in one line, and stop — do **not** run `--source` without
+`--source-file`: the CLI refuses that combination, on purpose, so a spec never claims a ticket
+whose text was never ingested. Never silently drop the link either.
+
+An unrecognised URL is not an error: it is recorded as `kind: web` and fetched anonymously by
+the CLI, so `meridian enrich <feat-id> <url>` remains the right call for an ordinary web page.
+
+**The loop closes.** Once work on a linked feature has happened, `/report-back` drafts a
+summary of it and — after an explicit human yes — posts it back to the same ticket or thread
+through the same connector. Ingestion is only half of it; the source deserves to learn what
+became of what it seeded.
+
 ## Why this skill exists
 
 An image attached in chat reaches you as pixels with **no filesystem path**, so you can see it but

@@ -249,6 +249,11 @@ def create_spec(
         "abandoned_reason": None,       # why it was killed (preserved through revive cycles)
         "abandoned_at": None,           # ISO date when abandoned
         "sources": [],
+        # FEAT-029: typed external references (Jira/Confluence/Slack/Sheets).
+        # Additive to `sources`, which keeps naming the physical file on disk —
+        # a spec written before this field loads unchanged, because every read
+        # goes through `data.get("links") or []`.
+        "links": [],
     }
     post = frontmatter.Post(SPEC_TEMPLATE, **metadata)
     spec_path = feat_dir / "spec.md"
