@@ -236,7 +236,7 @@ class TestIngestLink:
         with pytest.raises(RuntimeError) as excinfo:
             ingest_link(mock_cfg, "feat-029", parse_source_ref(JIRA_URL))
 
-        assert "mcp__claude_ai_Atlassian__getJiraIssue" in str(excinfo.value)
+        assert "mcp__claude_ai_Atlassian_MCP__getJiraIssue" in str(excinfo.value)
         data = load_spec(feat)
         assert data["links"] == []
         assert data["sources"] == []

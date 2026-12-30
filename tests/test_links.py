@@ -275,7 +275,7 @@ class TestMergeLinks:
 class TestMissingConnectorError:
     def test_names_the_tool_the_agent_needs(self):
         message = missing_connector_error(parse_source_ref("jira:AIS-55"))
-        assert "mcp__claude_ai_Atlassian__getJiraIssue" in message
+        assert "mcp__claude_ai_Atlassian_MCP__getJiraIssue" in message
         assert "--source-file" in message
 
     def test_slack_names_the_slack_tool(self):
@@ -375,7 +375,7 @@ class TestReportTools:
     def test_jira_maps_to_the_exact_tool_the_skill_quotes(self):
         # Asserted against a literal so a rename breaks the test, not the runtime.
         assert REPORT_TOOLS[SourceKind.JIRA] == (
-            "mcp__claude_ai_Atlassian__addCommentToJiraIssue"
+            "mcp__claude_ai_Atlassian_MCP__addOrEditJiraIssueComment"
         )
 
     def test_only_jira_is_reportable_today(self):

@@ -44,8 +44,8 @@ CONNECTOR_KINDS = frozenset(
 #: skill prose so the CLI's error message can tell the agent exactly what is
 #: missing instead of saying "a connector".
 CONNECTOR_TOOLS: dict[SourceKind, str] = {
-    SourceKind.JIRA: "mcp__claude_ai_Atlassian__getJiraIssue",
-    SourceKind.CONFLUENCE: "mcp__claude_ai_Atlassian__getConfluencePage",
+    SourceKind.JIRA: "mcp__claude_ai_Atlassian_MCP__getJiraIssue",
+    SourceKind.CONFLUENCE: "mcp__claude_ai_Atlassian_MCP__getConfluenceContent",
     SourceKind.SLACK: "mcp__claude_ai_Slack__slack_read_thread",
     SourceKind.SHEET: "mcp__claude_ai_Google_Drive__read_file_content",
 }
@@ -56,7 +56,7 @@ CONNECTOR_TOOLS: dict[SourceKind, str] = {
 #: rather than letting a Jira-shaped comment reach a channel that would mangle
 #: it. Slack and Confluence join this table when their paths ship.
 REPORT_TOOLS: dict[SourceKind, str] = {
-    SourceKind.JIRA: "mcp__claude_ai_Atlassian__addCommentToJiraIssue",
+    SourceKind.JIRA: "mcp__claude_ai_Atlassian_MCP__addOrEditJiraIssueComment",
 }
 
 

@@ -1292,7 +1292,7 @@ class TestReportBack:
         assert payload["feat_id"] == "FEAT-001"
         assert payload["link"]["external_id"] == "AIS-55"
         assert payload["link"]["tool"] == (
-            "mcp__claude_ai_Atlassian__addCommentToJiraIssue"
+            "mcp__claude_ai_Atlassian_MCP__addOrEditJiraIssueComment"
         )
         assert Path(payload["draft_path"]).exists()
 

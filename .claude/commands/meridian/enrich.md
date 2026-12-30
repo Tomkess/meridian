@@ -32,8 +32,8 @@ connector you already hold, and hand the markdown to the CLI:
 
 | Kind | URL shape | MCP tool to call | Normalise to |
 |---|---|---|---|
-| `jira` | `…atlassian.net/browse/KEY-123`, or the `jira:KEY-123` shorthand | `mcp__claude_ai_Atlassian__getJiraIssue` | summary, description, status, assignee, comments; ADF → markdown, tables as pipe tables |
-| `confluence` | `…atlassian.net/wiki/spaces/…/pages/<id>/…` | `mcp__claude_ai_Atlassian__getConfluencePage` | storage format → markdown; macros flattened to their text |
+| `jira` | `…atlassian.net/browse/KEY-123`, or the `jira:KEY-123` shorthand | `mcp__claude_ai_Atlassian_MCP__getJiraIssue` | summary, description, status, assignee, comments; ADF → markdown, tables as pipe tables |
+| `confluence` | `…atlassian.net/wiki/spaces/…/pages/<id>/…` | `mcp__claude_ai_Atlassian_MCP__getConfluenceContent` | storage format → markdown; macros flattened to their text |
 | `slack` | `…slack.com/archives/<C…>/p<ts>` | `mcp__claude_ai_Slack__slack_read_thread` | one `**user** (ts): text` line per message, in order |
 | `sheet` | `docs.google.com/spreadsheets/d/<id>` | `mcp__claude_ai_Google_Drive__read_file_content` | first tab as a markdown table — see the bound below |
 

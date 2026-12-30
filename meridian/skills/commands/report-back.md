@@ -51,7 +51,7 @@ unsure whether you have approval, you do not have it — ask again.
 
    | Kind | MCP tool | Arguments |
    |---|---|---|
-   | `jira` | `mcp__claude_ai_Atlassian__addCommentToJiraIssue` | `issueIdOrKey` = the link's external id · `commentBody` = the draft markdown verbatim · `cloudId` = the site host, e.g. `gooddata.atlassian.net` |
+   | `jira` | `mcp__claude_ai_Atlassian_MCP__addOrEditJiraIssueComment` | `issueIdOrKey` = the link's external id · `commentBody` = the draft markdown verbatim · `cloudId` = the site host, e.g. `gooddata.atlassian.net` |
 
    Only `jira` ships today. For a `slack`, `confluence` or `sheet` link the CLI refuses
    before drafting — relay that refusal, do not improvise a channel.
