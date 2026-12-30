@@ -27,7 +27,7 @@ name: Link external sources (Jira ticket, Slack thread, Confluence page, Google 
   markdown; Meridian itself holds no credentials.
 sources:
 - sources/jira-ais-55.link.md
-status: done
+status: in-production
 tags: []
 updated: '2026-12-30'
 ---
