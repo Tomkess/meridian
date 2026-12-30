@@ -134,8 +134,8 @@ Notice texts (one line each, as the ACs require):
 |---|---|---|
 | `do_table_structure` | `True` | The reason this feature exists |
 | `do_ocr` | `True` | Needed for scanned pages |
-| `force_full_page_ocr` | `False` | [DECISION NEEDED — OQ2], see below |
-| OCR engine | `OcrMacOptions` on macOS when `ocrmac` imports, else docling's default | [DECISION NEEDED — OQ3], see below |
+| `force_full_page_ocr` | `False` | Decided 2026-12-30 (OQ2), see below |
+| OCR engine | `OcrMacOptions` on macOS when `ocrmac` imports, else docling's default | Decided 2026-12-30 (OQ3), see below |
 
 **`chunk_markdown(text: str, max_words: int = 200, overlap: int = 25) -> list[str]`**
 
@@ -324,26 +324,26 @@ downloaded.
 
 ### Decisions
 
-**[DECISION NEEDED — OQ2] OCR on every page, or only where there is no text layer?**
-Recommendation: **docling's default** (`do_ocr=True`, `force_full_page_ocr=False`), which
+**[DECIDED 2026-12-30 — OQ2] OCR on every page, or only where there is no text layer?**
+Accepted: **docling's default** (`do_ocr=True`, `force_full_page_ocr=False`), which
 runs OCR on bitmap regions and on pages without a text layer and leaves text-layer pages
 to the PDF's own text. It covers the scanned-PDF acceptance criterion without paying OCR
 on every page of a text PDF. Confirm with the manual timing above; flip to full-page OCR
 only if a real source shows text-layer pages with garbled embedded text.
 
-**[DECISION NEEDED — OQ3] OCR engine on macOS: docling's default or Apple Vision
-(`ocrmac`)?** Recommendation: **`ocrmac` on macOS when it imports, docling's default
+**[DECIDED 2026-12-30 — OQ3] OCR engine on macOS: docling's default or Apple Vision
+(`ocrmac`)?** Accepted: **`ocrmac` on macOS when it imports, docling's default
 elsewhere.** It needs no OCR model download (one less HuggingFace fetch and one less
 thing `models_ready` has to check), runs on the Neural Engine, and the Mac is the only
 platform Meridian runs on in practice. Ship it in the extra behind the darwin marker; the
 engine name goes in `DocReaderStatus.ocr_engine` so `meridian guide` shows which one is
 in use. Confirm on the scanned fixture and one real scan during the timing run.
 
-**[DECISION NEEDED] Which corpus does the recall@5 check run on?** The acceptance
+**[DECIDED 2026-12-30] Which corpus does the recall@5 check run on?** The acceptance
 criterion says "this repo's own corpus", but the Meridian repo holds **zero** PDF, DOCX
 or PPTX files under `specs/*/sources/` (checked on 2026-12-30), and the other Meridian
 projects on this machine hold one PDF between them. There is nothing in a table or a
-scanned page to ask ten questions about. Recommendation: **a small committed eval project**
+scanned page to ask ten questions about. Accepted: **a small committed eval project**
 under `tests/golden/retrieval_docs/` with four to six synthetic documents (tables, one
 scanned page, one DOCX, one PPTX) and ≥ 10 questions, built only from made-up content,
 and reword the AC to point at it. Using real research or company documents would either
