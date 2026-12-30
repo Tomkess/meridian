@@ -1,7 +1,16 @@
 """FEAT-031 — local document reading: reader stamp, extraction routing, fallbacks."""
+import dataclasses
+
 import pytest
 
-from meridian.enrich import split_reader_stamp, stamp_reader
+import meridian.enrich as enrich_mod
+from meridian.enrich import (
+    Extraction,
+    extract_source,
+    extract_text,
+    split_reader_stamp,
+    stamp_reader,
+)
 
 # ── Reader stamp ─────────────────────────────────────────────────────────── #
 
@@ -60,3 +69,58 @@ class TestReaderStamp:
     def test_invalid_label_raises(self, label):
         with pytest.raises(ValueError, match="not a valid reader label"):
             stamp_reader("body", label)
+
+
+# ── extract_source() routing ────────────────────────────────────────────── #
+
+
+def _blank_pdf(path):
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.write(str(path))
+    return path
+
+
+class TestExtractSource:
+    """extract_source() wraps today's extractors and names the reader."""
+
+    def test_text_file(self, tmp_path):
+        src = tmp_path / "notes.txt"
+        src.write_text("plain content")
+        assert extract_source(str(src)) == Extraction(text="plain content", reader="text")
+
+    def test_pdf_is_read_by_pypdf_with_its_version(self, tmp_path):
+        result = extract_source(str(_blank_pdf(tmp_path / "blank.pdf")))
+        assert result.reader.startswith("pypdf ")
+        assert result.markdown is False
+        # The label must be one the stamp can carry.
+        assert split_reader_stamp(stamp_reader(result.text, result.reader))[0] == result.reader
+
+    def test_url(self, monkeypatch):
+        monkeypatch.setattr(enrich_mod, "_extract_url", lambda url: "fetched")
+        assert extract_source("https://example.invalid/page") == Extraction(
+            text="fetched", reader="url"
+        )
+
+    def test_extract_text_returns_the_same_text(self, tmp_path):
+        src = tmp_path / "notes.txt"
+        src.write_text("plain content")
+        assert extract_text(str(src)) == extract_source(str(src)).text
+
+    def test_refusals_are_unchanged(self, tmp_path):
+        with pytest.raises(FileNotFoundError):
+            extract_source(str(tmp_path / "missing.txt"))
+        png = tmp_path / "shot.png"
+        png.write_bytes(b"\x89PNG\r\n\x1a\n")
+        with pytest.raises(RuntimeError, match="is an image"):
+            extract_source(str(png))
+        blob = tmp_path / "deck.docx"
+        blob.write_bytes(b"PK\x03\x04\x00\x00" * 200)
+        with pytest.raises(RuntimeError, match="does not look like text"):
+            extract_source(str(blob))
+
+    def test_extraction_is_frozen(self):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            Extraction(text="x", reader="text").text = "y"  # type: ignore[misc]

@@ -4,12 +4,14 @@ Research ingestion pipeline: source → extract → chunk → embed → LanceDB.
 import base64
 import datetime
 import hashlib
+import importlib.metadata
 import logging
 import re
 import shutil
 import sys
 from collections import defaultdict
 from collections.abc import Iterator
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -204,15 +206,44 @@ def _extract_url(url: str) -> str:
     return "\n".join(lines)
 
 
+@dataclass(frozen=True)
+class Extraction:
+    """What reading one source produced (FEAT-031).
+
+    ``reader`` is ``"pypdf <version>"`` (later also ``"docling <version>"``),
+    ``"url"`` or ``"text"``; only the versioned labels are ever stamped into a
+    cached ``<stem>.txt``. ``markdown`` is True only for structured markdown,
+    which is chunked by heading. ``notice`` is one line for the user, or None.
+    """
+
+    text: str
+    reader: str
+    markdown: bool = False
+    notice: str | None = None
+
+
+def _pypdf_label() -> str:
+    try:
+        return f"pypdf {importlib.metadata.version('pypdf')}"
+    except importlib.metadata.PackageNotFoundError:
+        return "pypdf unknown"
+
+
 def extract_text(source: str) -> str:
+    """The extracted text of *source*; see :func:`extract_source` for the reader."""
+    return extract_source(source).text
+
+
+def extract_source(source: str) -> Extraction:
+    """Read *source* — a URL, PDF or text file — and say which reader did it."""
     if _is_url(source):
-        return _extract_url(source)
+        return Extraction(text=_extract_url(source), reader="url")
     path = Path(source).expanduser()
     if not path.exists():
         raise FileNotFoundError(f"Source not found: {path}")
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        return _extract_pdf(path)
+        return Extraction(text=_extract_pdf(path), reader=_pypdf_label())
     if suffix in IMAGE_SUFFIXES:
         # FEAT-006: without this guard the fallback below read image bytes as
         # text and embedded the garbage. Screenshots go through
@@ -232,7 +263,7 @@ def extract_text(source: str) -> str:
             "then retrieved by /ask as if it were research.\n"
             "Convert it to text or PDF first."
         )
-    return raw.decode("utf-8", errors="replace")
+    return Extraction(text=raw.decode("utf-8", errors="replace"), reader="text")
 
 
 def _looks_like_text(raw: bytes, sample: int = 4096) -> bool:
