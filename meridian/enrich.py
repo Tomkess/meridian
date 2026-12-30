@@ -253,6 +253,41 @@ def _looks_like_text(raw: bytes, sample: int = 4096) -> bool:
     return printable / len(head) > 0.85
 
 
+# FEAT-031: the first line of an extracted ``<stem>.txt`` names the reader that
+# produced it, so a re-extract can tell which cached texts are stale. It lives in
+# the same file as the text — one write, nothing to desynchronise — and is
+# stripped before chunking, so stamping never changes a chunk hash.
+_READER_STAMP_RE = re.compile(
+    r"\A<!-- meridian-reader: (?P<reader>[a-z]+ [0-9A-Za-z.+-]+) -->\n"
+)
+
+
+def stamp_reader(text: str, reader: str) -> str:
+    """Prefix *text* with the line recording *reader*, e.g. ``"docling 2.159.2"``.
+
+    An existing stamp is replaced rather than stacked, so re-extracting a file
+    leaves exactly one. Raises ValueError for a label the stamp cannot carry —
+    a lowercase reader name, one space, then a version.
+    """
+    stamp = f"<!-- meridian-reader: {reader} -->\n"
+    if _READER_STAMP_RE.match(stamp) is None:
+        raise ValueError(f"not a valid reader label: {reader!r}")
+    _, body = split_reader_stamp(text)
+    return stamp + body
+
+
+def split_reader_stamp(raw: str) -> tuple[str | None, str]:
+    """Return ``(reader, body)``; ``(None, raw)`` when *raw* carries no stamp.
+
+    A file without a stamp predates FEAT-031 and was read by ``pypdf``. A body
+    that merely starts with ``<!--`` is left whole.
+    """
+    match = _READER_STAMP_RE.match(raw)
+    if match is None:
+        return None, raw
+    return match.group("reader"), raw[match.end():]
+
+
 # ─── Chunking ─────────────────────────────────────────────────────────────── #
 
 def chunk_text(text: str, max_words: int = 200, overlap: int = 25) -> list[str]:
