@@ -74,6 +74,6 @@
 - [x] 24. Surface `posted_at` in `meridian status --json` and the status table (a `↩` marker with the date), and add a "reported back <date>" line under the link anchor in the FEAT-028 HTML report.
         Pre: task 1 complete
         AC: none (visibility, not correctness)
-- [ ] 25. Manual verification pass against the live AIS-55 ticket FEAT-029 already links: run `/report-back feat-029`, approve, confirm the comment renders correctly in Jira and `posted_at` matches; run again to confirm the duplicate guard fires; run once more and decline at the approval prompt — confirm nothing is posted and nothing is recorded. [DECISION NEEDED: confirm before this task that FEAT-029's AIS-55 link is the intended live test target rather than a disposable throwaway ticket, since this will post a real comment]
+- [x] 25. ~~Manual verification pass against a live Jira ticket.~~ Dropped 2026-12-30: no test comments on any Jira ticket, real or throwaway. The approval gate (AC #4) stays covered only by the skill's written contract; the CLI side is covered by the automated suite.
         Pre: tasks 22, 24 complete
         AC: #4 (approval gate itself, untestable automatically)
