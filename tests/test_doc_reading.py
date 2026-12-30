@@ -199,3 +199,96 @@ class TestDocReaderStatus:
 
         with pytest.raises(dataclasses.FrozenInstanceError):
             dr.status().installed = True  # type: ignore[misc]
+
+
+class TestDocReaderModelsAndOcr:
+    """FEAT-031 task 9: models_ready (local cache only) and ocr_engine."""
+
+    @staticmethod
+    def _fake_hub(monkeypatch: pytest.MonkeyPatch, missing: set[str]) -> list[dict]:
+        import sys
+        import types
+
+        calls: list[dict] = []
+
+        def snapshot_download(**kwargs: object) -> str:
+            calls.append(kwargs)
+            if kwargs["repo_id"] in missing:
+                raise FileNotFoundError(kwargs["repo_id"])
+            return "/cache"
+
+        hub = types.ModuleType("huggingface_hub")
+        hub.snapshot_download = snapshot_download  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+        return calls
+
+    def test_ready_when_every_pinned_repo_is_cached(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import meridian.doc_reader as dr
+
+        TestDocReaderStatus._fake_docling(monkeypatch, "2.159.2")
+        calls = self._fake_hub(monkeypatch, missing=set())
+        assert dr.status().models_ready is True
+        assert [(c["repo_id"], c["revision"]) for c in calls] == list(dr.DOCLING_MODEL_REPOS)
+        assert all(c["local_files_only"] is True for c in calls), "must never download"
+
+    def test_not_ready_when_any_repo_is_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import meridian.doc_reader as dr
+
+        TestDocReaderStatus._fake_docling(monkeypatch, "2.159.2")
+        self._fake_hub(monkeypatch, missing={dr.DOCLING_MODEL_REPOS[-1][0]})
+        assert dr.status().models_ready is False
+
+    def test_absent_docling_checks_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import meridian.doc_reader as dr
+
+        TestDocReaderStatus._fake_docling(monkeypatch, None, importable=False)
+        calls = self._fake_hub(monkeypatch, missing=set())
+        st = dr.status()
+        assert (st.models_ready, st.ocr_engine) == (False, None)
+        assert calls == []
+
+    @pytest.mark.parametrize(
+        ("platform", "ocrmac_present", "expected"),
+        [("darwin", True, "ocrmac"), ("darwin", False, "auto"), ("linux", True, "auto")],
+    )
+    def test_ocr_engine(
+        self, monkeypatch: pytest.MonkeyPatch, platform: str, ocrmac_present: bool, expected: str
+    ) -> None:
+        import meridian.doc_reader as dr
+
+        TestDocReaderStatus._fake_docling(monkeypatch, "2.159.2")
+        self._fake_hub(monkeypatch, missing=set())
+        docling_spec = dr.importlib.util.find_spec
+
+        def find_spec(name: str, *args: object, **kwargs: object) -> object:
+            if name == "ocrmac":
+                return object() if ocrmac_present else None
+            return docling_spec(name, *args, **kwargs)
+
+        monkeypatch.setattr(dr.importlib.util, "find_spec", find_spec)
+        monkeypatch.setattr(dr.sys, "platform", platform)
+        assert dr.status().ocr_engine == expected
+
+    def test_pinned_repos_match_installed_docling(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Fails when a docling upgrade moves the models its PDF pipeline loads."""
+        pytest.importorskip("docling")
+        from docling.datamodel.pipeline_options import LayoutObjectDetectionOptions
+        from docling.models.stages.table_structure import table_structure_model as tsm
+
+        import meridian.doc_reader as dr
+
+        captured: dict = {}
+
+        def fake_download(**kwargs: object) -> object:
+            captured.update(kwargs)
+            from pathlib import Path
+
+            return Path("/unused")
+
+        monkeypatch.setattr(tsm, "download_hf_model", fake_download)
+        tsm.TableStructureModel.download_models()
+        layout = LayoutObjectDetectionOptions().model_spec
+        assert dr.DOCLING_MODEL_REPOS == (
+            (layout.repo_id, layout.revision),
+            (captured["repo_id"], captured["revision"]),
+        )
