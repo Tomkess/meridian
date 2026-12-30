@@ -32,6 +32,10 @@ MERIDIAN_BIN = _find_binary()
 def run(args: list[str], cwd: Path, env_extra: dict[str, str] | None = None):
     e = dict(os.environ)
     e["NO_COLOR"] = "1"
+    # Typer forces a terminal under these; NO_COLOR then drops colours but keeps
+    # bold/dim codes, which split "--json" in rendered help.
+    for var in ("GITHUB_ACTIONS", "FORCE_COLOR"):
+        e.pop(var, None)
     if env_extra:
         e.update(env_extra)
     return subprocess.run([MERIDIAN_BIN, *args], cwd=cwd, capture_output=True, text=True, env=e)
