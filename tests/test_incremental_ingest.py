@@ -497,7 +497,7 @@ class TestExpandSources:
         empty.mkdir()
         targets, failures = expand_sources([str(empty)])
         assert targets == []
-        assert failures and "no .pdf/.txt/.md" in failures[0][1]
+        assert failures and "no .pdf/.docx/.pptx/.txt/.md" in failures[0][1]
 
     def test_files_and_urls_pass_through(self, tmp_path: Path) -> None:
         doc = tmp_path / "a.txt"

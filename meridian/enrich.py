@@ -90,9 +90,13 @@ def slug_image_name(name: str) -> str:
     return f"{slug or 'image'}{suffix}"
 
 
+# FEAT-031: office formats only docling reads. Without the `docs` extra they are
+# refused with the install command rather than sniffed as text.
+DOCUMENT_SUFFIXES = frozenset({".docx", ".pptx"})
+
 # FEAT-023: what a *directory* argument expands to. Narrow on purpose — these
 # are the suffixes extract_text() handles as prose.
-INGESTIBLE_SUFFIXES = frozenset({".pdf", ".txt", ".md"})
+INGESTIBLE_SUFFIXES = frozenset({".pdf", ".txt", ".md"}) | DOCUMENT_SUFFIXES
 
 
 def expand_sources(sources: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
@@ -117,7 +121,7 @@ def expand_sources(sources: list[str]) -> tuple[list[str], list[tuple[str, str]]
             if p.is_file() and p.suffix.lower() in INGESTIBLE_SUFFIXES
         )
         if not files:
-            failures.append((source, "no .pdf/.txt/.md files in this directory"))
+            failures.append((source, "no .pdf/.docx/.pptx/.txt/.md files in this directory"))
         targets.extend(str(p) for p in files)
     return targets, failures
 
@@ -261,16 +265,42 @@ def _extract_pdf_source(path: Path) -> Extraction:
     return Extraction(text=text, reader=_pypdf_label(), notice=notice)
 
 
+def _extract_document_source(path: Path) -> Extraction:
+    """DOCX/PPTX: docling only — there is no fallback reader (FEAT-031)."""
+    kind = "Word" if path.suffix.lower() == ".docx" else "PowerPoint"
+    st = doc_reader.status()
+    if not st.installed:
+        raise RuntimeError(
+            f"{path.name} is a {kind} file — reading it needs docling.\n"
+            f"Install it with:  {_DOCS_INSTALL}"
+        )
+    try:
+        markdown = doc_reader.convert_to_markdown(path)
+    except doc_reader.DoclingUnavailable as exc:
+        reason = _one_line(str(exc.__cause__ or exc))
+        raise RuntimeError(
+            f"docling could not load its models ({reason}) — {path.name} was not read.\n"
+            "Run  meridian guide  to check the document reader."
+        ) from exc
+    except doc_reader.DoclingConversionError as exc:
+        cause = exc.__cause__ or exc
+        raise RuntimeError(
+            f"docling failed on {path.name}: {type(cause).__name__}: {_one_line(str(cause))}"
+        ) from exc
+    return Extraction(text=markdown, reader=f"docling {st.version}", markdown=True)
+
+
 def extract_text(source: str) -> str:
     """The extracted text of *source*; see :func:`extract_source` for the reader."""
     return extract_source(source).text
 
 
 def extract_source(source: str) -> Extraction:
-    """Read *source* — a URL, PDF or text file — and say which reader did it.
+    """Read *source* — a URL, PDF, DOCX, PPTX or text file — and say which reader did it.
 
     PDFs go to docling when the `docs` extra is installed, else to pypdf; every
-    fallback carries a one-line `notice` for the user.
+    fallback carries a one-line `notice` for the user. DOCX and PPTX need docling
+    and are refused with the install command without it.
     """
     if _is_url(source):
         return Extraction(text=_extract_url(source), reader="url")
@@ -280,6 +310,8 @@ def extract_source(source: str) -> Extraction:
     suffix = path.suffix.lower()
     if suffix == ".pdf":
         return _extract_pdf_source(path)
+    if suffix in DOCUMENT_SUFFIXES:
+        return _extract_document_source(path)
     if suffix in IMAGE_SUFFIXES:
         # FEAT-006: without this guard the fallback below read image bytes as
         # text and embedded the garbage. Screenshots go through
@@ -295,7 +327,7 @@ def extract_source(source: str) -> Extraction:
     if not _looks_like_text(raw):
         raise RuntimeError(
             f"{path.name} does not look like text — refusing to embed it.\n"
-            "A .docx, .xlsx, archive or binary would be indexed as mojibake and "
+            "An .xlsx, archive or binary would be indexed as mojibake and "
             "then retrieved by /ask as if it were research.\n"
             "Convert it to text or PDF first."
         )

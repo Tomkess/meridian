@@ -43,7 +43,7 @@ missing offline, #8 docling fails on a file, #9 re-extract, #10 reader recorded,
 - [x] 12. Wire docling into `extract_source()`: PDF via docling with the `pypdf` fallback on `DoclingUnavailable` and `DoclingConversionError` and the one-line notices; the empty-text notice when `pypdf` finds no text layer.
        Pre: tasks 4 and 10 complete
        AC: #1, #2, #5, #7, #8
-- [ ] 13. Route `.docx`/`.pptx` to docling only, refusing with the `meridian[docs]` install hint when it is absent or fails; add both to `INGESTIBLE_SUFFIXES` and update the `expand_sources()` message.
+- [x] 13. Route `.docx`/`.pptx` to docling only, refusing with the `meridian[docs]` install hint when it is absent or fails; add both to `INGESTIBLE_SUFFIXES` and update the `expand_sources()` message.
        Pre: task 12 complete
        AC: #3, #5
 - [ ] 14. Add the stem-clash guard to `save_source()`: refuse when a different original with the same stem already sits in `sources/`, leaving `<stem>.txt` unchanged.

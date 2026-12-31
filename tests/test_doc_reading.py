@@ -117,7 +117,7 @@ class TestExtractSource:
         png.write_bytes(b"\x89PNG\r\n\x1a\n")
         with pytest.raises(RuntimeError, match="is an image"):
             extract_source(str(png))
-        blob = tmp_path / "deck.docx"
+        blob = tmp_path / "sheet.xlsx"
         blob.write_bytes(b"PK\x03\x04\x00\x00" * 200)
         with pytest.raises(RuntimeError, match="does not look like text"):
             extract_source(str(blob))
