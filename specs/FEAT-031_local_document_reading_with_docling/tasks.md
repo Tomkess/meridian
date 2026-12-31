@@ -46,7 +46,7 @@ missing offline, #8 docling fails on a file, #9 re-extract, #10 reader recorded,
 - [x] 13. Route `.docx`/`.pptx` to docling only, refusing with the `meridian[docs]` install hint when it is absent or fails; add both to `INGESTIBLE_SUFFIXES` and update the `expand_sources()` message.
        Pre: task 12 complete
        AC: #3, #5
-- [ ] 14. Add the stem-clash guard to `save_source()`: refuse when a different original with the same stem already sits in `sources/`, leaving `<stem>.txt` unchanged.
+- [x] 14. Add the stem-clash guard to `save_source()`: refuse when a different original with the same stem already sits in `sources/`, leaving `<stem>.txt` unchanged.
        Pre: task 4 complete
        AC: #10
 - [ ] 15. Write tests with `status()` and `convert_to_markdown` patched: fallback without docling (reader, notice, stamp, chunks), DOCX/PPTX refused with the hint, models missing offline, docling failing on a PDF and on a DOCX, stem clash.

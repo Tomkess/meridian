@@ -915,6 +915,25 @@ def _source_filename(source: str) -> str:
     return Path(source).expanduser().name
 
 
+def _refuse_stem_clash(sources_dir: Path, src: Path) -> None:
+    """Refuse a source whose ``<stem>.txt`` belongs to a different original (FEAT-031).
+
+    ``report.pdf`` and ``report.docx`` both save their text as ``report.txt``, and
+    a local ``report.txt`` *is* that file, so any of them would silently replace
+    another's text. Re-enriching the same file name is a refresh, not a clash.
+    """
+    for other in sources_dir.iterdir():
+        if (
+            other.name != src.name
+            and other.stem == src.stem
+            and other.suffix.lower() in INGESTIBLE_SUFFIXES - {".txt"}
+        ):
+            raise RuntimeError(
+                f"{src.name} would overwrite the text of {other.name} — both save as "
+                f"{src.stem}.txt.\nRename one of them and enrich again."
+            )
+
+
 def save_source(feat_dir: Path, source: str, text: str, reader: str | None = None) -> str:
     """Copy/save the source into feat_dir/sources/. Returns the filename stored.
 
@@ -931,6 +950,7 @@ def save_source(feat_dir: Path, source: str, text: str, reader: str | None = Non
         return filename
 
     src = Path(source).expanduser()
+    _refuse_stem_clash(sources_dir, src)
     dest = sources_dir / src.name
     if src != dest:
         shutil.copy2(src, dest)
@@ -1267,6 +1287,9 @@ def enrich_feature(
                 "skipped": True,
                 "reason": "already fetched — pass --refresh to re-fetch",
             }
+    elif (feat_dir / "sources").is_dir():
+        # Fail before a docling conversion that save_source() would refuse anyway.
+        _refuse_stem_clash(feat_dir / "sources", Path(source).expanduser())
     extraction = extract_source(source)
     text = extraction.text
 

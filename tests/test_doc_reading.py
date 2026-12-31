@@ -414,3 +414,63 @@ class TestConvertToMarkdown:
         self._install(monkeypatch, models_ready=False, convert=boom)
         with pytest.raises(dr.DoclingUnavailable, match="x.pdf: docling models could not be loaded"):
             dr.convert_to_markdown(tmp_path / "x.pdf")
+
+
+class TestStemClash:
+    """FEAT-031 task 14: report.pdf and report.docx must not share report.txt."""
+
+    @staticmethod
+    def _feature_with(tmp_path: Path, *names: str) -> Path:
+        feat = tmp_path / "FEAT-001_x"
+        sources = feat / "sources"
+        sources.mkdir(parents=True)
+        for n in names:
+            (sources / n).write_bytes(b"original")
+        return feat
+
+    @staticmethod
+    def _local(tmp_path: Path, name: str) -> str:
+        src = tmp_path / "in" / name
+        src.parent.mkdir(exist_ok=True)
+        src.write_bytes(b"new")
+        return str(src)
+
+    @pytest.mark.parametrize("new", ["report.docx", "report.pptx", "report.md", "report.txt"])
+    def test_different_original_with_the_same_stem_is_refused(self, tmp_path: Path, new: str) -> None:
+        from meridian.enrich import save_source
+
+        feat = self._feature_with(tmp_path, "report.pdf", "report.txt")
+        (feat / "sources" / "report.txt").write_text("text of the pdf")
+        with pytest.raises(RuntimeError, match=rf"{new} would overwrite the text of report.pdf"):
+            save_source(feat, self._local(tmp_path, new), "new text", reader="docling 2.159.2")
+        assert (feat / "sources" / "report.txt").read_text() == "text of the pdf"
+        assert not (feat / "sources" / new).exists() or new == "report.txt"
+
+    def test_re_enriching_the_same_file_is_a_refresh(self, tmp_path: Path) -> None:
+        from meridian.enrich import save_source
+
+        feat = self._feature_with(tmp_path, "report.pdf", "report.txt")
+        save_source(feat, self._local(tmp_path, "report.pdf"), "fresh", reader="pypdf 6.12.1")
+        assert (feat / "sources" / "report.txt").read_text().endswith("fresh")
+
+    def test_files_that_write_no_text_do_not_clash(self, tmp_path: Path) -> None:
+        from meridian.enrich import save_source
+
+        feat = self._feature_with(tmp_path, "report.png", "report.notes.md", "report.link.md")
+        save_source(feat, self._local(tmp_path, "report.pdf"), "body", reader="pypdf 6.12.1")
+        assert (feat / "sources" / "report.txt").exists()
+
+    def test_enrich_refuses_before_extracting(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mock_cfg) -> None:
+        import meridian.enrich as enrich
+
+        spec_dir = mock_cfg.specs_path / "FEAT-001_x"
+        (spec_dir / "sources").mkdir(parents=True)
+        (spec_dir / "spec.md").write_text("---\nid: feat-001\ntitle: x\nstatus: draft\n---\n# x\n")
+        (spec_dir / "sources" / "report.pdf").write_bytes(b"%PDF")
+
+        def must_not_run(source: str) -> object:
+            raise AssertionError("extract_source ran despite the clash")
+
+        monkeypatch.setattr(enrich, "extract_source", must_not_run)
+        with pytest.raises(RuntimeError, match="report.docx would overwrite the text of report.pdf"):
+            enrich.enrich_feature(mock_cfg, "feat-001", self._local(tmp_path, "report.docx"))
