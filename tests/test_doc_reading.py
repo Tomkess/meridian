@@ -474,3 +474,158 @@ class TestStemClash:
         monkeypatch.setattr(enrich, "extract_source", must_not_run)
         with pytest.raises(RuntimeError, match="report.docx would overwrite the text of report.pdf"):
             enrich.enrich_feature(mock_cfg, "feat-001", self._local(tmp_path, "report.docx"))
+
+
+class TestDoclingRouting:
+    """FEAT-031 task 15: extract_source() with docling faked through doc_reader."""
+
+    VERSION = "2.159.2"
+
+    @pytest.fixture
+    def pdf(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        path = tmp_path / "report.pdf"
+        path.write_bytes(b"%PDF-1.4 fake")
+        monkeypatch.setattr(enrich_mod, "_extract_pdf", lambda p: "plain pypdf text " * 30)
+        return path
+
+    @staticmethod
+    def _office(tmp_path: Path, name: str) -> Path:
+        path = tmp_path / name
+        path.write_bytes(b"PK\x03\x04" * 100)
+        return path
+
+    def _docling(self, monkeypatch: pytest.MonkeyPatch, *, installed: bool, convert: object = None) -> None:
+        import meridian.doc_reader as dr
+
+        version = self.VERSION if installed else None
+        monkeypatch.setattr(dr, "status", lambda: dr.DocReaderStatus(installed=installed, version=version))
+
+        def fake_convert(path: Path) -> str:
+            if convert is None:
+                raise AssertionError("docling must not run")
+            if isinstance(convert, BaseException):
+                raise convert
+            return convert(path)  # type: ignore[operator]
+
+        monkeypatch.setattr(dr, "convert_to_markdown", fake_convert)
+
+    @staticmethod
+    def _failure(kind: type, cause: BaseException) -> BaseException:
+        try:
+            raise kind("wrapped") from cause
+        except kind as exc:
+            return exc
+
+    # ── without docling ──
+
+    def test_pdf_without_docling_falls_back_to_pypdf(self, pdf: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._docling(monkeypatch, installed=False)
+        e = extract_source(str(pdf))
+        assert e.reader.startswith("pypdf ") and e.markdown is False
+        assert e.notice == (
+            "docling would read report.pdf better (tables, scanned pages) — "
+            "install: uv tool install 'meridian[docs]'"
+        )
+
+    def test_fallback_is_stamped_and_chunks_like_plain_text(
+        self, pdf: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from meridian.enrich import chunk_text, chunks_for_extracted, save_source
+
+        self._docling(monkeypatch, installed=False)
+        e = extract_source(str(pdf))
+        feat = tmp_path / "FEAT-001_x"
+        feat.mkdir()
+        save_source(feat, str(pdf), e.text, reader=e.reader)
+        saved = (feat / "sources" / "report.txt").read_text()
+        assert split_reader_stamp(saved) == (e.reader, e.text)
+        assert chunks_for_extracted(saved) == chunk_text(e.text)
+
+    def test_scan_without_docling_says_there_is_no_text_layer(
+        self, pdf: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._docling(monkeypatch, installed=False)
+        monkeypatch.setattr(enrich_mod, "_extract_pdf", lambda p: "  \n")
+        e = extract_source(str(pdf))
+        assert e.notice == "report.pdf has no text layer (scanned?) — install meridian[docs] to OCR it"
+
+    @pytest.mark.parametrize(("name", "kind"), [("notes.docx", "Word"), ("deck.pptx", "PowerPoint")])
+    def test_office_without_docling_is_refused_with_the_install_hint(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, kind: str
+    ) -> None:
+        self._docling(monkeypatch, installed=False)
+        with pytest.raises(RuntimeError) as err:
+            extract_source(str(self._office(tmp_path, name)))
+        assert str(err.value) == (
+            f"{name} is a {kind} file — reading it needs docling.\n"
+            "Install it with:  uv tool install 'meridian[docs]'"
+        )
+
+    # ── with docling ──
+
+    def test_pdf_with_docling_is_markdown(self, pdf: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._docling(monkeypatch, installed=True, convert=lambda p: "# Report\n\n| a | b |\n")
+        e = extract_source(str(pdf))
+        assert (e.text, e.reader, e.markdown, e.notice) == (
+            "# Report\n\n| a | b |\n", f"docling {self.VERSION}", True, None
+        )
+
+    def test_docx_with_docling_is_markdown(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._docling(monkeypatch, installed=True, convert=lambda p: f"# {p.name}\n")
+        e = extract_source(str(self._office(tmp_path, "notes.docx")))
+        assert (e.text, e.reader, e.markdown) == ("# notes.docx\n", f"docling {self.VERSION}", True)
+
+    # ── models missing, offline ──
+
+    def test_pdf_with_models_missing_offline_falls_back(self, pdf: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import meridian.doc_reader as dr
+
+        cause = OSError("Cannot find an appropriate cached snapshot folder\nand outgoing traffic has been disabled")
+        self._docling(monkeypatch, installed=True, convert=self._failure(dr.DoclingUnavailable, cause))
+        e = extract_source(str(pdf))
+        assert e.reader.startswith("pypdf ")
+        assert e.notice == (
+            "docling could not load its models (Cannot find an appropriate cached snapshot folder and "
+            "outgoing traffic has been disabled) — read report.pdf with pypdf; run meridian guide"
+        )
+
+    def test_docx_with_models_missing_offline_is_refused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import meridian.doc_reader as dr
+
+        self._docling(monkeypatch, installed=True, convert=self._failure(dr.DoclingUnavailable, OSError("no cache")))
+        with pytest.raises(RuntimeError, match=r"docling could not load its models \(no cache\) — notes.docx was not read"):
+            extract_source(str(self._office(tmp_path, "notes.docx")))
+
+    # ── docling fails on the file ──
+
+    def test_pdf_that_docling_fails_on_falls_back(self, pdf: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import meridian.doc_reader as dr
+
+        self._docling(monkeypatch, installed=True, convert=self._failure(dr.DoclingConversionError, ValueError("encrypted")))
+        e = extract_source(str(pdf))
+        assert e.reader.startswith("pypdf ")
+        assert e.notice == "docling failed on report.pdf: ValueError: encrypted — read with pypdf"
+
+    def test_failure_notice_survives_an_empty_pypdf_read(self, pdf: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """docling is installed, so the install hint would be wrong advice."""
+        import meridian.doc_reader as dr
+
+        self._docling(monkeypatch, installed=True, convert=self._failure(dr.DoclingConversionError, ValueError("bad")))
+        monkeypatch.setattr(enrich_mod, "_extract_pdf", lambda p: "")
+        assert extract_source(str(pdf)).notice == "docling failed on report.pdf: ValueError: bad — read with pypdf"
+
+    def test_docx_that_docling_fails_on_is_refused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import meridian.doc_reader as dr
+
+        self._docling(monkeypatch, installed=True, convert=self._failure(dr.DoclingConversionError, KeyError("word/document.xml")))
+        with pytest.raises(RuntimeError, match=r"docling failed on notes.docx: KeyError: 'word/document.xml'"):
+            extract_source(str(self._office(tmp_path, "notes.docx")))
+
+    def test_notices_stay_one_short_line(self, pdf: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import meridian.doc_reader as dr
+
+        long = ValueError("line one\n" + "x" * 500)
+        self._docling(monkeypatch, installed=True, convert=self._failure(dr.DoclingConversionError, long))
+        notice = extract_source(str(pdf)).notice
+        assert notice is not None and "\n" not in notice
+        assert len(notice) < 250 and "…" in notice

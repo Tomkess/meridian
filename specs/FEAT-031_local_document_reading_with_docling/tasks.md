@@ -49,7 +49,7 @@ missing offline, #8 docling fails on a file, #9 re-extract, #10 reader recorded,
 - [x] 14. Add the stem-clash guard to `save_source()`: refuse when a different original with the same stem already sits in `sources/`, leaving `<stem>.txt` unchanged.
        Pre: task 4 complete
        AC: #10
-- [ ] 15. Write tests with `status()` and `convert_to_markdown` patched: fallback without docling (reader, notice, stamp, chunks), DOCX/PPTX refused with the hint, models missing offline, docling failing on a PDF and on a DOCX, stem clash.
+- [x] 15. Write tests with `status()` and `convert_to_markdown` patched: fallback without docling (reader, notice, stamp, chunks), DOCX/PPTX refused with the hint, models missing offline, docling failing on a PDF and on a DOCX, stem clash.
        Pre: tasks 12, 13 and 14 complete
        AC: #5, #7, #8, #11
 - [ ] 16. Implement `chunk_markdown()`: ATX headings outside fenced code open sections, `Section: A > B` prefix, block packing up to 200 words, oversized prose windowed with `chunk_text()`, oversized tables split by rows with the header and separator repeated, bodies under 80 characters dropped.
