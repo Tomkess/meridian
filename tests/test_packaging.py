@@ -9,8 +9,12 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# FEAT-031: what `meridian[docs]` adds. None of it may reach a plain install.
+_DOCUMENT_STACK = {"docling", "docling-core", "docling-ibm-models", "docling-parse", "ocrmac", "torch"}
 
 
 @pytest.fixture(scope="module")
@@ -66,6 +70,26 @@ class TestDependencyGroups:
         extras = pyproject["project"].get("optional-dependencies", {})
         assert "rerank" in extras
 
+    def test_docs_is_a_real_extra(self, pyproject: dict) -> None:
+        """FEAT-031: `meridian[docs]` installs docling, ocrmac on macOS and onnxruntime elsewhere."""
+        extras = pyproject["project"].get("optional-dependencies", {})
+        assert "docs" in extras
+        reqs = {Requirement(spec).name: Requirement(spec) for spec in extras["docs"]}
+        assert {"docling", "ocrmac", "onnxruntime"} <= set(reqs)
+        ocrmac = reqs["ocrmac"].marker
+        assert ocrmac is not None, "ocrmac is macOS-only (Apple Vision) and needs a platform marker"
+        assert ocrmac.evaluate({"sys_platform": "darwin"})
+        assert not ocrmac.evaluate({"sys_platform": "linux"})
+        onnx = reqs["onnxruntime"].marker
+        assert onnx is not None, "onnxruntime is for RapidOCR off macOS and needs a platform marker"
+        assert onnx.evaluate({"sys_platform": "linux"})
+        assert not onnx.evaluate({"sys_platform": "darwin"})
+
+    def test_document_stack_stays_out_of_the_core_install(self, pyproject: dict) -> None:
+        """docling pulls torch and model downloads; a plain install must not."""
+        core = {Requirement(spec).name for spec in pyproject["project"]["dependencies"]}
+        assert not core & _DOCUMENT_STACK, f"moved into core dependencies: {core & _DOCUMENT_STACK}"
+
     def test_dev_group_covers_the_release_gate(self, pyproject: dict) -> None:
         names = " ".join(pyproject["dependency-groups"]["dev"])
         for tool in ("pytest", "ruff", "mypy"):
@@ -88,6 +112,39 @@ class TestLockfile:
         script = (REPO_ROOT / "scripts" / "release.sh").read_text()
         assert "uv run --locked python -m pytest" in script
         assert "uv lock --check" in script
+
+    def test_default_install_pulls_no_document_stack(self) -> None:
+        """`uv sync` without extras must resolve to no docling, ocrmac or torch.
+
+        Walks meridian's locked base dependencies (following any `pkg[extra]`
+        edges, ignoring markers so the check errs strict) and asserts the
+        document stack is unreachable without `--extra docs`.
+        """
+        with open(REPO_ROOT / "uv.lock", "rb") as f:
+            packages = {p["name"]: p for p in tomllib.load(f)["package"]}
+
+        def edges(pkg: dict, extras: list[str]) -> list[dict]:
+            deps = list(pkg.get("dependencies", []))
+            for extra in extras:
+                deps += pkg.get("optional-dependencies", {}).get(extra, [])
+            return deps
+
+        seen: set[str] = set()
+        stack = edges(packages["meridian"], [])
+        while stack:
+            dep = stack.pop()
+            name = dep["name"]
+            key = name + "[" + ",".join(sorted(dep.get("extra", []))) + "]"
+            if key in seen:
+                continue
+            seen.add(key)
+            stack += edges(packages[name], dep.get("extra", []))
+
+        reachable = {k.split("[")[0] for k in seen}
+        assert not reachable & _DOCUMENT_STACK, (
+            f"default install reaches {sorted(reachable & _DOCUMENT_STACK)}; "
+            "docling belongs behind the `docs` extra"
+        )
 
 
 class TestSurfaceStaysCut:

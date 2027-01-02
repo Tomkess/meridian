@@ -38,6 +38,11 @@ def _declared_requirements() -> list[Requirement]:
     return [Requirement(spec) for spec in data["project"]["dependencies"]]
 
 
+def _extra_requirements(extra: str) -> list[Requirement]:
+    data = tomllib.loads(PYPROJECT.read_text())
+    return [Requirement(spec) for spec in data["project"]["optional-dependencies"][extra]]
+
+
 # ── version bounds ───────────────────────────────────────────────────────── #
 
 
@@ -66,6 +71,19 @@ class TestVersionBounds:
         # Installed version must sit strictly below the cap we've tested against.
         cap = min(Version(s.version) for s in uppers)
         assert Version(version("lancedb")) < cap
+
+    def test_docling_pin_caps_the_major_version(self) -> None:
+        """FEAT-031: a docling major can reformat its markdown and rehash every chunk.
+
+        docling is an optional extra and usually not installed here, so this
+        checks the declared range only, not an installed version.
+        """
+        docling = next(r for r in _extra_requirements("docs") if r.name == "docling")
+        uppers = [s for s in docling.specifier if s.operator in ("<", "<=")]
+        lowers = [s for s in docling.specifier if s.operator in (">", ">=")]
+        assert uppers, "docling must keep an upper bound in the `docs` extra"
+        assert lowers, "docling must keep a lower bound — the reader stamp records its version"
+        assert min(Version(s.version) for s in uppers) <= Version("3")
 
 
 # ── API surface ──────────────────────────────────────────────────────────── #

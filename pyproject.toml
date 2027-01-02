@@ -27,6 +27,18 @@ dependencies = [
 [project.optional-dependencies]
 # A real user-facing option — `pip install meridian[rerank]` — so it stays an extra.
 rerank = ["sentence-transformers>=2.7"]
+# FEAT-031: structured document reading — tables, scanned pages, DOCX and PPTX
+# as markdown. Optional because docling pulls torch and downloads its models on
+# first use; without it, PDFs are read by pypdf as before. Upper-bounded so a
+# major version that reformats its markdown cannot silently rehash every
+# document chunk. ocrmac (Apple Vision) is the OCR engine on macOS.
+docs = [
+    "docling>=2.159,<3",
+    "ocrmac>=1.0; sys_platform == 'darwin'",
+    # Off macOS, docling's OCR is RapidOCR; without onnxruntime it falls back to
+    # RapidOCR's torch backend, which cannot load its checkpoint under torch 2.16.
+    "onnxruntime>=1.20; sys_platform != 'darwin'",
+]
 
 [dependency-groups]
 # PEP 735. Dev tooling is not part of the installable package, so it does not

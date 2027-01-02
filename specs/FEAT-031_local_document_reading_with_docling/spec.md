@@ -169,3 +169,30 @@ None. Resolved 2026-12-30:
    `force_full_page_ocr=False`), confirmed by a timing run on real PDFs.
 3. OCR engine: Apple Vision (`ocrmac`) on macOS when it imports, shipped in the `docs`
    extra behind a darwin marker; docling's default elsewhere.
+
+### Timing run (2026-12-30, task 11)
+
+docling 2.159.2 on an Apple Silicon Mac, CPU (the layout model fails on Apple's MPS
+backend, see `doc_reader._converter`). Two synthetic PDFs: a 31-page text PDF with 10
+tables of 10 rows, and a 10-page image-only scan of its first 10 pages (3 tables).
+Model load, once per process: 18.9 s cold, under 1.5 s warm.
+
+| OCR engine | `force_full_page_ocr` | Text PDF, s/page | Scanned PDF, s/page | Table rows kept |
+|---|---|---|---|---|
+| `ocrmac` | False (shipped) | 0.24 | 0.48 | all (100/100 text, 30/30 scanned) |
+| `ocrmac` | True | 0.36 | 0.53 | all; same text |
+| RapidOCR, torch backend | False | 0.22 | failed | all on the text PDF |
+| RapidOCR, torch backend | True | failed | failed | — |
+
+- **OQ2 confirmed.** OCR on every page gave the same text and was 50% slower on the
+  text PDF, so `force_full_page_ocr=False` stays.
+- **OQ3 confirmed on macOS.** `ocrmac` read every row of the scanned tables.
+- **Off macOS, scanned pages fail today.** docling's automatic choice falls back to
+  RapidOCR on its torch backend when `onnxruntime` is absent, and that backend cannot load
+  its checkpoint under torch 2.16 (`Cannot use weights_only=True with a checkpoint that is
+  not in the zipfile format`). Text-layer PDFs are unaffected because they need no OCR.
+  Fixed the same day: the `docs` extra now installs `onnxruntime` off macOS. Checked on the
+  Mac with RapidOCR on onnxruntime selected by hand: the scan read in 2.8 s/page with every
+  table row kept (33/33).
+- docling reports a table split across a page break as two tables (16 found for 10
+  written); every row survives, so retrieval is unaffected.

@@ -4,12 +4,14 @@ Research ingestion pipeline: source → extract → chunk → embed → LanceDB.
 import base64
 import datetime
 import hashlib
+import importlib.metadata
 import logging
 import re
 import shutil
 import sys
 from collections import defaultdict
 from collections.abc import Iterator
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -17,6 +19,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from meridian import doc_reader
 from meridian.config import MeridianConfig
 
 if TYPE_CHECKING:
@@ -87,9 +90,13 @@ def slug_image_name(name: str) -> str:
     return f"{slug or 'image'}{suffix}"
 
 
+# FEAT-031: office formats only docling reads. Without the `docs` extra they are
+# refused with the install command rather than sniffed as text.
+DOCUMENT_SUFFIXES = frozenset({".docx", ".pptx"})
+
 # FEAT-023: what a *directory* argument expands to. Narrow on purpose — these
 # are the suffixes extract_text() handles as prose.
-INGESTIBLE_SUFFIXES = frozenset({".pdf", ".txt", ".md"})
+INGESTIBLE_SUFFIXES = frozenset({".pdf", ".txt", ".md"}) | DOCUMENT_SUFFIXES
 
 
 def expand_sources(sources: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
@@ -114,7 +121,7 @@ def expand_sources(sources: list[str]) -> tuple[list[str], list[tuple[str, str]]
             if p.is_file() and p.suffix.lower() in INGESTIBLE_SUFFIXES
         )
         if not files:
-            failures.append((source, "no .pdf/.txt/.md files in this directory"))
+            failures.append((source, "no .pdf/.docx/.pptx/.txt/.md files in this directory"))
         targets.extend(str(p) for p in files)
     return targets, failures
 
@@ -204,15 +211,107 @@ def _extract_url(url: str) -> str:
     return "\n".join(lines)
 
 
+@dataclass(frozen=True)
+class Extraction:
+    """What reading one source produced (FEAT-031).
+
+    ``reader`` is ``"pypdf <version>"`` (later also ``"docling <version>"``),
+    ``"url"`` or ``"text"``; only the versioned labels are ever stamped into a
+    cached ``<stem>.txt``. ``markdown`` is True only for structured markdown,
+    which is chunked by heading. ``notice`` is one line for the user, or None.
+    """
+
+    text: str
+    reader: str
+    markdown: bool = False
+    notice: str | None = None
+
+
+def _pypdf_label() -> str:
+    try:
+        return f"pypdf {importlib.metadata.version('pypdf')}"
+    except importlib.metadata.PackageNotFoundError:
+        return "pypdf unknown"
+
+
+_DOCS_INSTALL = "uv tool install 'meridian[docs]'"
+
+
+def _one_line(text: str, limit: int = 160) -> str:
+    """Collapse an error message to one short line for a user-facing notice."""
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
+
+
+def _extract_pdf_source(path: Path) -> Extraction:
+    """docling when it can, else pypdf with a one-line notice saying why (FEAT-031)."""
+    st = doc_reader.status()
+    if st.installed:
+        try:
+            markdown = doc_reader.convert_to_markdown(path)
+        except doc_reader.DoclingUnavailable as exc:
+            reason = _one_line(str(exc.__cause__ or exc))
+            notice = f"docling could not load its models ({reason}) — read {path.name} with pypdf; run meridian guide"
+        except doc_reader.DoclingConversionError as exc:
+            cause = exc.__cause__ or exc
+            notice = f"docling failed on {path.name}: {type(cause).__name__}: {_one_line(str(cause))} — read with pypdf"
+        else:
+            return Extraction(text=markdown, reader=f"docling {st.version}", markdown=True)
+    else:
+        notice = f"docling would read {path.name} better (tables, scanned pages) — install: {_DOCS_INSTALL}"
+    text = _extract_pdf(path)
+    if not text.strip() and not st.installed:
+        notice = f"{path.name} has no text layer (scanned?) — install meridian[docs] to OCR it"
+    return Extraction(text=text, reader=_pypdf_label(), notice=notice)
+
+
+def _extract_document_source(path: Path) -> Extraction:
+    """DOCX/PPTX: docling only — there is no fallback reader (FEAT-031)."""
+    kind = "Word" if path.suffix.lower() == ".docx" else "PowerPoint"
+    st = doc_reader.status()
+    if not st.installed:
+        raise RuntimeError(
+            f"{path.name} is a {kind} file — reading it needs docling.\n"
+            f"Install it with:  {_DOCS_INSTALL}"
+        )
+    try:
+        markdown = doc_reader.convert_to_markdown(path)
+    except doc_reader.DoclingUnavailable as exc:
+        reason = _one_line(str(exc.__cause__ or exc))
+        raise RuntimeError(
+            f"docling could not load its models ({reason}) — {path.name} was not read.\n"
+            "Run  meridian guide  to check the document reader."
+        ) from exc
+    except doc_reader.DoclingConversionError as exc:
+        cause = exc.__cause__ or exc
+        raise RuntimeError(
+            f"docling failed on {path.name}: {type(cause).__name__}: {_one_line(str(cause))}"
+        ) from exc
+    return Extraction(text=markdown, reader=f"docling {st.version}", markdown=True)
+
+
 def extract_text(source: str) -> str:
+    """The extracted text of *source*; see :func:`extract_source` for the reader."""
+    return extract_source(source).text
+
+
+def extract_source(source: str) -> Extraction:
+    """Read *source* — a URL, PDF, DOCX, PPTX or text file — and say which reader did it.
+
+    PDFs go to docling when the `docs` extra is installed, else to pypdf; every
+    fallback carries a one-line `notice` for the user. DOCX and PPTX need docling
+    and are refused with the install command without it.
+    """
     if _is_url(source):
-        return _extract_url(source)
+        return Extraction(text=_extract_url(source), reader="url")
     path = Path(source).expanduser()
     if not path.exists():
         raise FileNotFoundError(f"Source not found: {path}")
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        return _extract_pdf(path)
+        return _extract_pdf_source(path)
+    if suffix in DOCUMENT_SUFFIXES:
+        return _extract_document_source(path)
     if suffix in IMAGE_SUFFIXES:
         # FEAT-006: without this guard the fallback below read image bytes as
         # text and embedded the garbage. Screenshots go through
@@ -228,11 +327,11 @@ def extract_text(source: str) -> str:
     if not _looks_like_text(raw):
         raise RuntimeError(
             f"{path.name} does not look like text — refusing to embed it.\n"
-            "A .docx, .xlsx, archive or binary would be indexed as mojibake and "
+            "An .xlsx, archive or binary would be indexed as mojibake and "
             "then retrieved by /ask as if it were research.\n"
             "Convert it to text or PDF first."
         )
-    return raw.decode("utf-8", errors="replace")
+    return Extraction(text=raw.decode("utf-8", errors="replace"), reader="text")
 
 
 def _looks_like_text(raw: bytes, sample: int = 4096) -> bool:
@@ -251,6 +350,58 @@ def _looks_like_text(raw: bytes, sample: int = 4096) -> bool:
         1 for b in head if 32 <= b < 127 or b in (9, 10, 13) or b >= 128
     )
     return printable / len(head) > 0.85
+
+
+# FEAT-031: the first line of an extracted ``<stem>.txt`` names the reader that
+# produced it, so a re-extract can tell which cached texts are stale. It lives in
+# the same file as the text — one write, nothing to desynchronise — and is
+# stripped before chunking, so stamping never changes a chunk hash.
+_READER_LABEL = r"[a-z]+ [0-9A-Za-z.+-]+"
+_READER_STAMP_RE = re.compile(rf"\A<!-- meridian-reader: (?P<reader>{_READER_LABEL}) -->\n")
+_READER_LABEL_RE = re.compile(_READER_LABEL)
+
+
+def _is_stampable_reader(reader: str) -> bool:
+    """True for a versioned label such as ``"pypdf 6.12.1"``; ``"text"`` and ``"url"`` are not."""
+    return _READER_LABEL_RE.fullmatch(reader) is not None
+
+
+def stamp_reader(text: str, reader: str) -> str:
+    """Prefix *text* with the line recording *reader*, e.g. ``"docling 2.159.2"``.
+
+    An existing stamp is replaced rather than stacked, so re-extracting a file
+    leaves exactly one. Raises ValueError for a label the stamp cannot carry —
+    a lowercase reader name, one space, then a version.
+    """
+    stamp = f"<!-- meridian-reader: {reader} -->\n"
+    if _READER_STAMP_RE.match(stamp) is None:
+        raise ValueError(f"not a valid reader label: {reader!r}")
+    _, body = split_reader_stamp(text)
+    return stamp + body
+
+
+def split_reader_stamp(raw: str) -> tuple[str | None, str]:
+    """Return ``(reader, body)``; ``(None, raw)`` when *raw* carries no stamp.
+
+    A file without a stamp predates FEAT-031 and was read by ``pypdf``. A body
+    that merely starts with ``<!--`` is left whole.
+    """
+    match = _READER_STAMP_RE.match(raw)
+    if match is None:
+        return None, raw
+    return match.group("reader"), raw[match.end():]
+
+
+def chunks_for_extracted(raw: str) -> list[str]:
+    """Chunk cached extracted text the way every ingest path must (FEAT-031).
+
+    The stamp is stripped first, so a stamped ``<stem>.txt`` hashes exactly like
+    the unstamped text it replaced. Both :func:`enrich_feature` and
+    :func:`reindex_all` come through here, so the enrich path and the rebuild
+    path cannot produce different chunks for the same source.
+    """
+    _, body = split_reader_stamp(raw)
+    return chunk_text(body)
 
 
 # ─── Chunking ─────────────────────────────────────────────────────────────── #
@@ -764,8 +915,32 @@ def _source_filename(source: str) -> str:
     return Path(source).expanduser().name
 
 
-def save_source(feat_dir: Path, source: str, text: str) -> str:
-    """Copy/save the source into feat_dir/sources/. Returns the filename stored."""
+def _refuse_stem_clash(sources_dir: Path, src: Path) -> None:
+    """Refuse a source whose ``<stem>.txt`` belongs to a different original (FEAT-031).
+
+    ``report.pdf`` and ``report.docx`` both save their text as ``report.txt``, and
+    a local ``report.txt`` *is* that file, so any of them would silently replace
+    another's text. Re-enriching the same file name is a refresh, not a clash.
+    """
+    for other in sources_dir.iterdir():
+        if (
+            other.name != src.name
+            and other.stem == src.stem
+            and other.suffix.lower() in INGESTIBLE_SUFFIXES - {".txt"}
+        ):
+            raise RuntimeError(
+                f"{src.name} would overwrite the text of {other.name} — both save as "
+                f"{src.stem}.txt.\nRename one of them and enrich again."
+            )
+
+
+def save_source(feat_dir: Path, source: str, text: str, reader: str | None = None) -> str:
+    """Copy/save the source into feat_dir/sources/. Returns the filename stored.
+
+    For a local non-``.txt`` source the extracted ``<stem>.txt`` companion is
+    stamped with *reader* when it is a versioned label (FEAT-031), so a later
+    re-extract knows which reader produced it.
+    """
     sources_dir = feat_dir / "sources"
     sources_dir.mkdir(exist_ok=True)
 
@@ -775,11 +950,14 @@ def save_source(feat_dir: Path, source: str, text: str) -> str:
         return filename
 
     src = Path(source).expanduser()
+    _refuse_stem_clash(sources_dir, src)
     dest = sources_dir / src.name
     if src != dest:
         shutil.copy2(src, dest)
     # Always save extracted plain-text alongside non-txt files
     if src.suffix.lower() != ".txt":
+        if reader is not None and _is_stampable_reader(reader):
+            text = stamp_reader(text, reader)
         (sources_dir / (src.stem + ".txt")).write_text(text)
     return src.name
 
@@ -1103,19 +1281,23 @@ def enrich_feature(
             return {
                 "feat_id": feat_id_norm,
                 "source": cached.name,
-                "chunks": len(chunk_text(cached.read_text(errors="replace"))),
+                "chunks": len(chunks_for_extracted(cached.read_text(errors="replace"))),
                 "embedded": 0,
                 "reused": 0,
                 "skipped": True,
                 "reason": "already fetched — pass --refresh to re-fetch",
             }
-    text = extract_text(source)
+    elif (feat_dir / "sources").is_dir():
+        # Fail before a docling conversion that save_source() would refuse anyway.
+        _refuse_stem_clash(feat_dir / "sources", Path(source).expanduser())
+    extraction = extract_source(source)
+    text = extraction.text
 
     # 2. Save source file
-    filename = save_source(feat_dir, source, text)
+    filename = save_source(feat_dir, source, text, reader=extraction.reader)
 
     # 3. Chunk + hash
-    chunks = chunk_text(text)
+    chunks = chunks_for_extracted(text)
     hashes = [hash_chunk(c) for c in chunks]
 
     # 4. Nothing to do when the store already holds exactly these chunks.
@@ -1419,7 +1601,7 @@ def _chunks_for_source(feat_id: str, src_file: Path) -> list[str]:
         # Re-embed the stored reading; never call a describer again, so the
         # chunk count and the sidecar bytes stay stable across rebuilds.
         return notes_chunks(text, _sidecar_image_ref(src_file), feat_id)
-    return chunk_text(text)
+    return chunks_for_extracted(text)
 
 
 def reindex_all(cfg: MeridianConfig) -> dict:
